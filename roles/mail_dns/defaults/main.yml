@@ -1,0 +1,6 @@
+---
+# Path where the operator-facing DNS records file is written.
+mail_dns_records_dest: /root/grommunio-dns-records.txt
+
+# DMARC reporting address (override per domain if needed).
+mail_dns_dmarc_rua: "postmaster@{{ grommunio_primary_domain }}"

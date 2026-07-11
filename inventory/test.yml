@@ -1,0 +1,23 @@
+---
+all:
+  children:
+    # Supergroup targeted by acidnetworks.hardening_debian.harden (site.yml).
+    hardened_hosts:
+      children:
+        grommunio_servers:
+    grommunio_servers:
+      hosts:
+        mail-test:
+          ansible_host: 10.0.30.155
+          ansible_user: debian
+          ansible_ssh_private_key_file: files/ssh/grommunio-deploy
+          ansible_ssh_common_args: "-F /dev/null -o IdentitiesOnly=yes -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no" # noqa: yaml[line-length]
+          grommunio_fqdn: mail-test.int.inviziblenet.work
+          tls_mode: selfsigned
+          grommunio_require_real_secrets: false
+          firewall_allowed_sources: # noqa: var-naming[no-role-prefix]
+            - 10.0.11.0/30
+            - 10.0.12.0/30
+            - 10.0.13.0/30
+            - 10.0.14.0/30
+            - 10.0.30.0/24

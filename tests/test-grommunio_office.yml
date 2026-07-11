@@ -1,0 +1,78 @@
+---
+# Step 1 (RED): tests run before role exists → expected to FAIL.
+# Step 5 (GREEN): after role implementation → must PASS.
+#
+# When grommunio_office_enabled is false this entire play is a no-op (all tasks skipped).
+#
+# Test coverage:
+#   1. onlyoffice-documentserver package installed
+#   2. DS healthcheck at http://127.0.0.1:<ds_port>/healthcheck returns 200 (DS up)
+#   3. config-files.php has PLUGIN_FILES_ONLYOFFICE_ENABLE', true
+#   4. ds-docservice and ds-converter are active
+#   5. grommunio-web :443 still works (not broken by DS nginx)
+#   6. grommunio-admin :8443 still works
+
+- name: Test grommunio_office role (OnlyOffice Document Server + Files integration)
+  hosts: grommunio_servers
+  become: true
+  roles:
+    - grommunio_office
+    - grommunio_files
+  post_tasks:
+    - name: Package onlyoffice-documentserver is installed
+      ansible.builtin.command: >
+        dpkg-query -W -f='${db:Status-Want} ${db:Status-Status}\n' onlyoffice-documentserver
+      register: oo_pkg
+      changed_when: false
+      failed_when: >-
+        ('installed' not in oo_pkg.stdout)
+      when: grommunio_office_enabled | bool
+
+    - name: Service ds-docservice is active
+      ansible.builtin.systemd_service:
+        name: ds-docservice
+      register: ds_doc_state
+      failed_when: ds_doc_state.status.ActiveState != 'active'
+      when: grommunio_office_enabled | bool
+
+    - name: Service ds-converter is active
+      ansible.builtin.systemd_service:
+        name: ds-converter
+      register: ds_conv_state
+      failed_when: ds_conv_state.status.ActiveState != 'active'
+      when: grommunio_office_enabled | bool
+
+    - name: OnlyOffice DS healthcheck responds on configured port
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ grommunio_office_ds_port }}/healthcheck"
+        method: GET
+        status_code: [200]
+        return_content: true
+        timeout: 30
+      register: ds_health
+      failed_when: ds_health.status != 200
+      when: grommunio_office_enabled | bool
+
+    - name: Config-files.php has PLUGIN_FILES_ONLYOFFICE_ENABLE true
+      ansible.builtin.command:
+        cmd: grep -F "PLUGIN_FILES_ONLYOFFICE_ENABLE', true" /etc/grommunio-web/config-files.php
+      register: oo_enable_flag
+      changed_when: false
+      failed_when: oo_enable_flag.rc != 0
+      when: grommunio_office_enabled | bool
+
+    - name: Grommunio-web port 443 still responds (not broken by DS nginx)
+      ansible.builtin.uri:
+        url: "https://127.0.0.1/"
+        validate_certs: false
+        status_code: [200, 301, 302, 401, 403]
+        timeout: 10
+      when: grommunio_office_enabled | bool
+
+    - name: Grommunio-admin port 8443 still responds
+      ansible.builtin.uri:
+        url: "https://127.0.0.1:8443/"
+        validate_certs: false
+        status_code: [200, 301, 302, 401, 403]
+        timeout: 10
+      when: grommunio_office_enabled | bool

@@ -1,0 +1,12 @@
+---
+collections:
+  - name: community.general
+  - name: community.mysql
+  - name: community.proxmox
+  # Shared layers (pinned). Install: ansible-galaxy collection install -r requirements.yml
+  - name: git+ssh://git@github.com/AcidDemon/ansible-base-debian.git
+    type: git
+    version: v0.3.0
+  - name: git+ssh://git@github.com/AcidDemon/ansible-hardening-debian.git
+    type: git
+    version: v0.2.2

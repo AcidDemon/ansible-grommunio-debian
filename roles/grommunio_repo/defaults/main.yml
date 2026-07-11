@@ -1,0 +1,3 @@
+---
+grommunio_repo_keyring: /usr/share/keyrings/download.grommunio.com.gpg
+grommunio_repo_key_url: https://download.grommunio.com/RPM-GPG-KEY-grommunio

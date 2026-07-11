@@ -1,0 +1,51 @@
+---
+# Toggle: when false this entire role is a no-op (gated by grommunio_meet_enabled).
+# grommunio_meet_enabled is defined in inventory/group_vars/all/main.yml (default: false).
+#
+# grommunio-meet wraps Jitsi Meet (prosody + jicofo + jitsi-videobridge2 + coturn).
+# The Jitsi packages are installed from the Jitsi/Prosody apt repos added by
+# grommunio-meet-setup.
+#
+# Jitsi ships its own nginx vhost at /etc/nginx/sites-enabled/<fqdn>.conf
+# listening on :443.  We MUST disable it after install.  Instead of proxying
+# to Jitsi's nginx, the grommunio nginx serves jitsi-meet assets directly via
+# alias + SSI at /meet/, and proxies BOSH/WebSocket to prosody on :5280.
+#
+# grommunio-meet-reconfigure configures Jitsi noninteractively:
+#   - preseeds debconf (jvb-hostname, cert-choice, cert paths)
+#   - reconfigures all jitsi packages via dpkg-reconfigure
+#   - writes /etc/nginx/sites-available/<fqdn>.conf
+#
+# We run it with -x upload and our grommunio cert, then disable the jitsi
+# nginx vhost, deploy the /meet/ alias location, and reload grommunio nginx.
+#
+# RAM note: jitsi-videobridge2 is the heavy component (~512MB JVM heap by
+# default).  The VM has ~4.6GB with chat+office; Jitsi may fit but monitor.
+
+# --- Packages ---
+grommunio_meet_setup_package: "grommunio-meet-setup"  # noqa: var-naming[no-role-prefix]
+grommunio_meet_package: "grommunio-meet"              # noqa: var-naming[no-role-prefix]
+
+# --- TLS (use the grommunio wildcard cert managed by the tls role) ---
+grommunio_meet_cert_file: "/etc/grommunio-common/ssl/grommunio.crt"  # noqa: var-naming[no-role-prefix]
+grommunio_meet_key_file: "/etc/grommunio-common/ssl/grommunio.key"   # noqa: var-naming[no-role-prefix]
+
+# --- Jitsi nginx vhost (created by grommunio-meet-reconfigure; we disable it) ---
+grommunio_meet_jitsi_nginx_site:  # noqa: var-naming[no-role-prefix]
+  "/etc/nginx/sites-enabled/{{ grommunio_fqdn }}.conf"
+
+# --- nginx proxy location for /meet/ (inside the existing grommunio vhost) ---
+grommunio_meet_nginx_location_file:  # noqa: var-naming[no-role-prefix]
+  "/etc/grommunio-common/nginx/locations.d/grommunio-meet.conf"
+
+# --- Jitsi backend ports (direct; Jitsi's own nginx is disabled) ---
+# prosody HTTP server for BOSH and XMPP WebSocket
+grommunio_meet_prosody_port: 5280  # noqa: var-naming[no-role-prefix]
+# jitsi-videobridge2 colibri WebSocket (when JVB websockets are enabled)
+grommunio_meet_jvb_port: 9090     # noqa: var-naming[no-role-prefix]
+
+# --- grommunio-web plugin config ---
+grommunio_meet_config_php: "/etc/grommunio-web/config-meet.php"  # noqa: var-naming[no-role-prefix]
+grommunio_meet_enable: true                                        # noqa: var-naming[no-role-prefix]
+grommunio_meet_server_url: "https://{{ grommunio_fqdn }}/meet/"   # noqa: var-naming[no-role-prefix]
+grommunio_meet_openin: "web"                                       # noqa: var-naming[no-role-prefix]

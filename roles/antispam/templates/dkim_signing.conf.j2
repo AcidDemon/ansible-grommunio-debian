@@ -1,0 +1,9 @@
+# Managed by Ansible (antispam) — merged INTO rspamd's dkim_signing{} via local.d
+# (do NOT wrap in 'dkim_signing { }': local.d is already inside that section).
+enabled = true;
+path = "{{ antispam_dkim_key_dir }}/$domain.$selector.key";
+selector = "{{ antispam_dkim_selector }}";
+sign_local = true;
+sign_authenticated = true;
+allow_envfrom_empty = true;
+use_domain = "header";

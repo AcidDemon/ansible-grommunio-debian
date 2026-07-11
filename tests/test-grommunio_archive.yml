@@ -1,0 +1,64 @@
+---
+# Step 1 (RED): tests run before role exists → expected to FAIL.
+# Step 5 (GREEN): after role implementation → must PASS.
+#
+# When grommunio_archive_enabled is false this entire play is a no-op (all tasks skipped).
+#
+# Backend status (HONEST):
+#   grommunio-archive (the /archive/ backend) is openSUSE-only and is NOT available
+#   in the grommunio Debian repository.  There is no grommunio-archive package for
+#   Debian 13.  This role enables the grommunio-web archive PLUGIN (the UI tab appears
+#   in grommunio-web), but the PLUGIN_ARCHIVE_URL endpoint (/archive/) will return 404
+#   unless an external archive backend is wired separately.  Do not expect the archive
+#   to function on Debian without a custom backend.
+#
+# Test coverage:
+#   1. config-archive.php exists with PLUGIN_ARCHIVE_USER_DEFAULT_ENABLE = true
+#   2. config-archive.php has the PLUGIN_ARCHIVE_URL set to our FQDN
+#   3. config-archive.php passes php -l (syntactically valid)
+#   4. grommunio-web :443 still responds (config change did not break nginx/php-fpm)
+
+- name: Test grommunio_archive role (web plugin enable, best-effort)
+  hosts: grommunio_servers
+  become: true
+  roles:
+    - grommunio_archive
+  post_tasks:
+    - name: Config-archive.php exists
+      ansible.builtin.stat:
+        path: /etc/grommunio-web/config-archive.php
+      register: archive_cfg  # noqa: var-naming[no-role-prefix]
+      failed_when: not archive_cfg.stat.exists
+      when: grommunio_archive_enabled | bool
+
+    - name: Config-archive.php has PLUGIN_ARCHIVE_USER_DEFAULT_ENABLE true
+      ansible.builtin.command:
+        cmd: grep -F "PLUGIN_ARCHIVE_USER_DEFAULT_ENABLE', true" /etc/grommunio-web/config-archive.php
+      register: archive_enable_flag  # noqa: var-naming[no-role-prefix]
+      changed_when: false
+      failed_when: archive_enable_flag.rc != 0
+      when: grommunio_archive_enabled | bool
+
+    - name: Config-archive.php has PLUGIN_ARCHIVE_URL with grommunio_fqdn
+      ansible.builtin.command:
+        cmd: grep -F "{{ grommunio_fqdn }}" /etc/grommunio-web/config-archive.php
+      register: archive_url_flag  # noqa: var-naming[no-role-prefix]
+      changed_when: false
+      failed_when: archive_url_flag.rc != 0
+      when: grommunio_archive_enabled | bool
+
+    - name: Config-archive.php passes php -l (syntax check)
+      ansible.builtin.command:
+        cmd: php -l /etc/grommunio-web/config-archive.php
+      register: archive_php_lint  # noqa: var-naming[no-role-prefix]
+      changed_when: false
+      failed_when: archive_php_lint.rc != 0
+      when: grommunio_archive_enabled | bool
+
+    - name: Grommunio-web port 443 still responds (archive config did not break web)
+      ansible.builtin.uri:
+        url: "https://127.0.0.1/"
+        validate_certs: false
+        status_code: [200, 301, 302, 401, 403]
+        timeout: 10
+      when: grommunio_archive_enabled | bool

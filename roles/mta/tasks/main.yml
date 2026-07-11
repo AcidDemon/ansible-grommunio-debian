@@ -1,0 +1,159 @@
+---
+# --- Assertions ---
+- name: Assert smarthost vars are set when mta_mode is smarthost
+  ansible.builtin.assert:
+    that:
+      - mta_smarthost_host | length > 0
+    fail_msg: "mta_smarthost_host must be set when mta_mode=smarthost"
+  when: mta_mode == 'smarthost'
+
+# --- Preseed debconf before postfix install to avoid interactive prompts ---
+- name: Preseed postfix debconf selections
+  ansible.builtin.debconf:
+    name: postfix
+    question: "{{ item.question }}"
+    vtype: "{{ item.vtype }}"
+    value: "{{ item.value }}"
+  loop:
+    - question: postfix/main_mailer_type
+      vtype: select
+      value: Internet Site
+    - question: postfix/mailname
+      vtype: string
+      value: "{{ grommunio_fqdn }}"
+  changed_when: false
+
+# --- Install packages ---
+- name: Install postfix and postfix-mysql
+  ansible.builtin.apt:
+    name:
+      - postfix
+      - postfix-mysql
+      - libsasl2-modules
+    state: present
+    update_cache: false
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+
+# --- Relocate gromox-delivery-queue off :25 ---
+# The gromox.cfg key lda_listen (default [::]:25) controls the SMTP listen
+# address for gromox-delivery-queue. We set it to 127.0.0.1:{{ mta_gromox_inbound_port }}
+# so Postfix can own :25 and relay local-domain mail inward via virtual_transport.
+# gromox.cfg is OWNED by roles/grommunio_core/templates/gromox.cfg.j2 — we do NOT
+# write it here; instead we extended that template with lda_listen + outgoing_smtp_url
+# (parameterized by mta_gromox_inbound_port from this role's defaults).
+# When grommunio_core runs before mta in the full play, the handler restarts delivery-queue.
+# When mta runs alone (test-mta.yml), we check if delivery-queue is still on :25
+# and restart it if so (so it re-reads the already-updated gromox.cfg on disk).
+# Check if gromox-delivery-queue has already moved to the internal port.
+# If port 24 (mta_gromox_inbound_port) is NOT yet listening, delivery-queue
+# still needs to be restarted so it re-reads gromox.cfg (which grommunio_core
+# already templated with lda_listen = 127.0.0.1:{{ mta_gromox_inbound_port }}).
+- name: Check if gromox-delivery-queue is already on internal port {{ mta_gromox_inbound_port }}
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: "{{ mta_gromox_inbound_port }}"
+    state: started
+    timeout: 2
+  register: mta_dq_port_check
+  failed_when: false
+  changed_when: false
+
+- name: Restart gromox-delivery-queue to pick up lda_listen (not yet on :{{ mta_gromox_inbound_port }})
+  ansible.builtin.systemd_service:
+    name: gromox-delivery-queue
+    state: restarted
+  when: mta_dq_port_check is failed
+
+# Wait for delivery-queue to bind on internal port after restart
+- name: Wait for gromox-delivery-queue to bind on internal port {{ mta_gromox_inbound_port }}
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: "{{ mta_gromox_inbound_port }}"
+    state: started
+    timeout: 30
+  when: mta_dq_port_check is failed
+
+# --- Deploy postfix-mysql map templates ---
+- name: Deploy mysql virtual domains map
+  ansible.builtin.template:
+    src: mysql_virtual_domains.cf.j2
+    dest: /etc/postfix/mysql_virtual_domains.cf
+    owner: root
+    group: postfix
+    mode: "0640"
+  no_log: true
+  notify: Restart postfix
+
+- name: Deploy mysql virtual mailboxes map
+  ansible.builtin.template:
+    src: mysql_virtual_mailboxes.cf.j2
+    dest: /etc/postfix/mysql_virtual_mailboxes.cf
+    owner: root
+    group: postfix
+    mode: "0640"
+  no_log: true
+  notify: Restart postfix
+
+- name: Deploy mysql virtual alias map
+  ansible.builtin.template:
+    src: mysql_virtual_alias.cf.j2
+    dest: /etc/postfix/mysql_virtual_alias.cf
+    owner: root
+    group: postfix
+    mode: "0640"
+  no_log: true
+  notify: Restart postfix
+
+# --- Deploy postfix configuration ---
+- name: Deploy postfix main.cf
+  ansible.builtin.template:
+    src: main.cf.j2
+    dest: /etc/postfix/main.cf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart postfix
+
+- name: Deploy postfix master.cf
+  ansible.builtin.template:
+    src: master.cf.j2
+    dest: /etc/postfix/master.cf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart postfix
+
+# --- Smarthost SASL credentials (only when mta_mode=smarthost) ---
+- name: Deploy smarthost SASL password map
+  ansible.builtin.template:
+    src: sasl_passwd.j2
+    dest: /etc/postfix/sasl_passwd
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: mta_mode == 'smarthost'
+  notify: Restart postfix
+  register: mta_sasl_passwd
+
+- name: Hash smarthost SASL password map
+  ansible.builtin.command: postmap hash:/etc/postfix/sasl_passwd
+  when: mta_mode == 'smarthost' and mta_sasl_passwd is changed
+  changed_when: mta_sasl_passwd is changed
+
+# --- Enable and start postfix ---
+- name: Enable and start postfix
+  ansible.builtin.systemd_service:
+    name: postfix
+    state: started
+    enabled: true
+
+# --- Flush handlers (restart postfix if config changed) ---
+- name: Flush handlers to ensure postfix is running with latest config
+  ansible.builtin.meta: flush_handlers
+
+# --- Validate postfix config ---
+- name: Validate postfix configuration
+  ansible.builtin.command: postfix check
+  changed_when: false

@@ -1,0 +1,8 @@
+# Managed by Ansible (mta) — mysql_virtual_alias
+# Returns mainname (target address) for aliasname (source address).
+# grommunio schema: aliases(aliasname, mainname).
+user = {{ grommunio_db_user }}
+password = {{ vault_grommunio_db_password }}
+hosts = 127.0.0.1
+dbname = {{ grommunio_db_name }}
+query = SELECT mainname FROM aliases WHERE aliasname='%s'

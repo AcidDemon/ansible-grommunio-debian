@@ -1,0 +1,67 @@
+---
+# Step 1 (RED): tests run before role exists → expected to FAIL.
+# Step 6 (GREEN): after role implementation → must PASS.
+#
+# When grommunio_chat_enabled is false this entire play is a no-op (all tasks skipped).
+#
+# Test coverage:
+#   1. grommunio-chat package installed
+#   2. grommunio-chat.service is active
+#   3. Mattermost listen port 8065 is reachable (loopback)
+#   4. /chat/api/v4/system/ping via nginx :443 returns 200
+#   5. config-chat.php has PLUGIN_CHAT_USER_DEFAULT_ENABLE true
+#   6. grommunio-web :443 still works (not broken by chat nginx location)
+
+- name: Test grommunio_chat role (Mattermost backend + web plugin)
+  hosts: grommunio_servers
+  become: true
+  roles:
+    - grommunio_chat
+  post_tasks:
+    - name: Package grommunio-chat is installed
+      ansible.builtin.command: >
+        dpkg-query -W -f='${db:Status-Status}\n' grommunio-chat
+      register: chat_pkg
+      changed_when: false
+      failed_when: "'installed' not in chat_pkg.stdout"
+      when: grommunio_chat_enabled | bool
+
+    - name: Service grommunio-chat is active
+      ansible.builtin.systemd_service:
+        name: grommunio-chat
+      register: chat_svc
+      failed_when: chat_svc.status.ActiveState != 'active'
+      when: grommunio_chat_enabled | bool
+
+    - name: Mattermost API ping on loopback port 8065 returns 200
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:8065/api/v4/system/ping"
+        method: GET
+        status_code: [200]
+        timeout: 15
+      when: grommunio_chat_enabled | bool
+
+    - name: Mattermost /chat/api/v4/system/ping via nginx :443 returns 200
+      ansible.builtin.uri:
+        url: "https://127.0.0.1/chat/api/v4/system/ping"
+        validate_certs: false
+        method: GET
+        status_code: [200]
+        timeout: 15
+      when: grommunio_chat_enabled | bool
+
+    - name: Config-chat.php has PLUGIN_CHAT_USER_DEFAULT_ENABLE true
+      ansible.builtin.command:
+        cmd: grep -F "PLUGIN_CHAT_USER_DEFAULT_ENABLE', true" /etc/grommunio-web/config-chat.php
+      register: chat_enable_flag
+      changed_when: false
+      failed_when: chat_enable_flag.rc != 0
+      when: grommunio_chat_enabled | bool
+
+    - name: Grommunio-web port 443 still responds (not broken by chat nginx)
+      ansible.builtin.uri:
+        url: "https://127.0.0.1/"
+        validate_certs: false
+        status_code: [200, 301, 302, 401, 403]
+        timeout: 10
+      when: grommunio_chat_enabled | bool

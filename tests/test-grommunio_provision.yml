@@ -1,0 +1,40 @@
+---
+- name: Test grommunio_provision in isolation
+  hosts: grommunio_servers
+  become: true
+  roles:
+    - grommunio_packages
+    - tls
+    - grommunio_core
+    - grommunio_provision
+  post_tasks:
+    - name: The primary domain exists
+      ansible.builtin.command: "grommunio-admin domain list"
+      register: domlist
+      changed_when: false
+      failed_when: grommunio_primary_domain not in domlist.stdout
+
+    - name: The admin user exists
+      ansible.builtin.command: "grommunio-admin user query -f domain={{ grommunio_primary_domain }}"
+      register: userlist
+      changed_when: false
+      failed_when: grommunio_admin_user not in userlist.stdout
+
+    - name: Verify domain is associated with the org (orgID must not be 0)
+      ansible.builtin.command: "grommunio-admin domain show {{ grommunio_primary_domain }}"
+      register: domshow
+      changed_when: false
+      failed_when: "'orgID: 0' in domshow.stdout"
+
+    - name: Capture org domain count
+      ansible.builtin.command: >-
+        grommunio-admin org query --format csv -f "name={{ grommunio_org_name }}" domainCount
+      register: grommunio_provision_orgcount
+      changed_when: false
+
+    - name: Verify org has at least one domain (domainCount must not be 0)
+      ansible.builtin.assert:
+        that:
+          - grommunio_provision_orgcount.stdout_lines | length > 1
+          - (grommunio_provision_orgcount.stdout_lines[1] | trim) != "0"
+        fail_msg: "Org '{{ grommunio_org_name }}' has domainCount=0; domain not associated"

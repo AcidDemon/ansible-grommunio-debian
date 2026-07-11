@@ -1,0 +1,8 @@
+---
+vault_mariadb_root_password: "change-me-root"
+vault_grommunio_db_password: "change-me-db"
+vault_grommunio_admin_password: "change-me-admin"
+vault_grommunio_chat_db_password: "grochat_test_pw"
+vault_mta_smarthost_password: ""
+vault_ldap_bind_password: ""
+vault_pve_api_token_secret: ""        # Proxmox API token secret — set in ansible-vault encrypted vault

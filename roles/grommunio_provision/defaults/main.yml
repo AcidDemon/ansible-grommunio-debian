@@ -1,0 +1,2 @@
+---
+grommunio_domain_max_users: 100 # noqa: var-naming[no-role-prefix]

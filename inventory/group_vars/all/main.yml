@@ -1,0 +1,106 @@
+---
+# --- Identity ---
+grommunio_org_name: "Example Org"
+grommunio_primary_domain: "example.com"
+grommunio_fqdn: "mail.example.com"
+grommunio_admin_user: "admin@example.com"
+
+# --- OS base (acidnetworks.base_debian.os_base — replaces the former local os_base) ---
+# NOTE: base.os_base does NOT assert a static LAN IPv4 like the old local role did.
+os_base_hostname: "{{ grommunio_fqdn.split('.')[0] }}"
+os_base_fqdn: "{{ grommunio_fqdn }}"
+os_base_timezone: "Europe/Berlin"
+os_base_packages:
+  - acl
+  - ca-certificates
+  - chrony
+  - curl
+  - dnsutils
+  - gnupg
+  - python3-pymysql
+
+# --- Repository ---
+grommunio_channel: community          # community | supported
+grommunio_repo_dist: Debian_13
+
+# --- Component toggles ---
+grommunio_redis_enabled: true
+grommunio_antispam_enabled: true
+grommunio_sync_enabled: true
+grommunio_dav_enabled: true
+grommunio_chat_enabled: false
+grommunio_meet_enabled: false
+grommunio_files_enabled: false
+grommunio_office_enabled: false       # implies files
+grommunio_archive_enabled: false      # best-effort: enables plugin; backend is openSUSE-only
+
+# --- Protocols ---
+grommunio_imap_enabled: true
+grommunio_pop3_enabled: false
+
+# --- TLS ---
+# TLS. NOTE: tls_mode=acme is not yet implemented (the role fails loudly on it).
+# Production hosts must set tls_mode=byo (existing cert) until ACME lands;
+# the test inventory uses selfsigned.
+tls_mode: acme                        # acme | byo | selfsigned
+tls_acme_email: "hostmaster@example.com"
+tls_byo_cert: ""
+tls_byo_key: ""
+
+# --- Mail flow ---
+mta_mode: direct                      # direct | smarthost
+mta_smarthost_host: ""
+mta_smarthost_port: 587
+
+# --- Directory / lifecycle ---
+ldap_sync_enabled: false
+backup_enabled: false
+provision_vm_enabled: false
+
+# --- Proxmox VM provisioning (provision_vm_enabled=false → complete no-op) ---
+# Supply real values in host_vars or as extra-vars when provision_vm_enabled=true.
+pve_api_host: "proxmox.example.com"   # noqa: var-naming[no-role-prefix]
+pve_node: "pve"                        # noqa: var-naming[no-role-prefix]
+pve_api_user: "root@pam"              # noqa: var-naming[no-role-prefix]
+pve_api_token_id: "ansible"            # noqa: var-naming[no-role-prefix]
+pve_api_token_secret: "{{ vault_pve_api_token_secret }}" # noqa: var-naming[no-role-prefix]
+pve_validate_certs: false              # noqa: var-naming[no-role-prefix]
+
+# VM spec (clone source + hardware — override per-host as needed)
+pve_vmid: 200                          # noqa: var-naming[no-role-prefix]
+pve_template_id: 9000                  # noqa: var-naming[no-role-prefix]
+pve_storage: "local-lvm"              # noqa: var-naming[no-role-prefix]
+pve_bridge: "vmbr0"                   # noqa: var-naming[no-role-prefix]
+pve_ci_user: "debian"                  # noqa: var-naming[no-role-prefix]
+pve_disk: "scsi0"                      # noqa: var-naming[no-role-prefix]
+pve_cores: 4                           # noqa: var-naming[no-role-prefix]
+pve_memory: 8192                       # noqa: var-naming[no-role-prefix]
+pve_disk_gb: 40                        # noqa: var-naming[no-role-prefix]
+
+# Cloud-init network (override per-host)
+pve_ip: "10.0.30.200/24"              # noqa: var-naming[no-role-prefix]
+pve_gateway: "10.0.30.1"             # noqa: var-naming[no-role-prefix]
+pve_nameserver: "10.0.30.1"          # noqa: var-naming[no-role-prefix]
+pve_searchdomain: "example.com"       # noqa: var-naming[no-role-prefix]
+
+# --- Firewall (acidnetworks.base_debian.base_firewall — replaces the former host_firewall) ---
+# firewall_allowed_sources stays the source-of-truth admin CIDR list (set per-host in
+# inventory). Mgmt (SSH + admin 8443) is scoped to it; mail/web ports open to all sources.
+firewall_allowed_sources: []          # noqa: var-naming[no-role-prefix]
+management_cidrs: "{{ firewall_allowed_sources }}"   # noqa: var-naming[no-role-prefix]
+firewall_allow_tcp_mgmt: [22, 8443]   # noqa: var-naming[no-role-prefix]
+# Mail/web service ports (open to all). IMAP/POP3 gated on the same protocol toggles the
+# old host_firewall template used (imap default true, pop3 default false).
+firewall_smtp_ports: [25, 465, 587]   # noqa: var-naming[no-role-prefix]
+firewall_web_ports: [80, 443]         # noqa: var-naming[no-role-prefix]
+firewall_imap_ports: [143, 993]       # noqa: var-naming[no-role-prefix]
+firewall_pop3_ports: [110, 995]       # noqa: var-naming[no-role-prefix]
+firewall_allow_tcp: "{{ firewall_smtp_ports + firewall_web_ports + (firewall_imap_ports if grommunio_imap_enabled | default(true) | bool else []) + (firewall_pop3_ports if grommunio_pop3_enabled | default(false) | bool else []) }}"  # noqa: var-naming[no-role-prefix] yaml[line-length]
+
+# --- MariaDB ---
+grommunio_db_name: grommunio
+grommunio_db_user: grommunio
+grommunio_chat_db_password: "{{ vault_grommunio_chat_db_password }}"
+
+# --- Sample users (optional, idempotent) ---
+grommunio_users: []

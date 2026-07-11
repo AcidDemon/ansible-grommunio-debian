@@ -1,0 +1,49 @@
+{
+  "services": {
+    "CoAuthoring": {
+      "sql": {
+        "type": "{{ grommunio_office_db_type }}",
+        "dbHost": "{{ grommunio_office_db_host }}",
+        "dbPort": {{ grommunio_office_db_port }},
+        "dbName": "{{ grommunio_office_db_name }}",
+        "dbUser": "{{ grommunio_office_db_user }}",
+        "dbPass": "{{ grommunio_office_db_password }}"
+      },
+      "redis": {
+        "host": "localhost"
+      },
+      "token": {
+        "enable": {
+          "browser": {{ grommunio_office_jwt_enabled | ternary('true', 'false') }},
+          "request": {
+            "inbox": {{ grommunio_office_jwt_enabled | ternary('true', 'false') }},
+            "outbox": {{ grommunio_office_jwt_enabled | ternary('true', 'false') }}
+          }
+        },
+        "inbox": {
+          "header": "{{ grommunio_office_jwt_header }}"
+        },
+        "outbox": {
+          "header": "{{ grommunio_office_jwt_header }}"
+        }
+      },
+      "secret": {
+        "inbox": {
+          "string": "{{ grommunio_office_jwt_secret_resolved }}"
+        },
+        "outbox": {
+          "string": "{{ grommunio_office_jwt_secret_resolved }}"
+        },
+        "session": {
+          "string": "{{ grommunio_office_jwt_secret_resolved }}"
+        },
+        "browser": {
+          "string": "{{ grommunio_office_jwt_secret_resolved }}"
+        }
+      }
+    }
+  },
+  "rabbitmq": {
+    "url": "amqp://localhost:5672"
+  }
+}

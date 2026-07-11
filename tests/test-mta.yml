@@ -1,0 +1,35 @@
+---
+- name: Test mta in isolation
+  hosts: grommunio_servers
+  become: true
+  roles:
+    # tls must run first so tls_cert_path/tls_key_path are defined (from tls role defaults).
+    # grommunio_core must run next to re-template gromox.cfg with lda_listen + outgoing_smtp_url.
+    # The mta role relies on grommunio_core being the single writer of /etc/gromox/gromox.cfg.
+    - tls
+    - grommunio_core
+    - mta
+  post_tasks:
+    - name: Postfix is active and enabled
+      ansible.builtin.systemd_service:
+        name: postfix
+      register: pf
+      failed_when: pf.status.ActiveState != "active"
+
+    - name: Postfix owns port 25 (gromox moved off it)
+      ansible.builtin.shell: |
+        set -o pipefail
+        ss -tlnp | grep ':25 '
+      register: port25
+      changed_when: false
+      failed_when: "'master' not in port25.stdout"
+
+    - name: The primary domain resolves as a virtual domain
+      ansible.builtin.command: "postmap -q {{ grommunio_primary_domain }} mysql:/etc/postfix/mysql_virtual_domains.cf"
+      register: vdom
+      changed_when: false
+      failed_when: vdom.stdout | trim | length == 0
+
+    - name: Postfix config parses
+      ansible.builtin.command: postfix check
+      changed_when: false

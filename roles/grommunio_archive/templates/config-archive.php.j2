@@ -1,0 +1,15 @@
+<?php
+// Managed by Ansible (grommunio_archive role) — do not edit manually.
+//
+// BACKEND NOTE: grommunio-archive (the /archive/ HTTP backend) is openSUSE-only
+// and is NOT available in the grommunio Debian repository.  This file enables the
+// Archive plugin tab in grommunio-web (PLUGIN_ARCHIVE_USER_DEFAULT_ENABLE = true),
+// but the PLUGIN_ARCHIVE_URL endpoint will return 404 on Debian unless an external
+// archive backend is deployed separately.  The plugin itself is bundled in
+// grommunio-web and will load; the backend behind /archive/ is not present.
+
+define('PLUGIN_ARCHIVE_USER_DEFAULT_ENABLE', {{ grommunio_archive_user_default_enable | bool | ternary('true', 'false') }});
+
+define('PLUGIN_ARCHIVE_URL', '{{ grommunio_archive_url }}');
+
+define('PLUGIN_ARCHIVE_AUTOSTART', {{ grommunio_archive_autostart | bool | ternary('true', 'false') }});

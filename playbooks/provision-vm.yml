@@ -1,0 +1,37 @@
+---
+# playbooks/provision-vm.yml
+#
+# PURPOSE:
+#   Optionally create and boot the grommunio Debian 13 VM on Proxmox via
+#   community.proxmox, then wait for SSH before the application playbook runs.
+#
+#   This play is a COMPLETE NO-OP when provision_vm_enabled=false (default).
+#   It is imported by site.yml only when that condition is true.
+#
+# USAGE:
+#   ansible-playbook -i inventory/test.yml playbooks/provision-vm.yml \
+#     -e provision_vm_enabled=true
+#
+# REQUIREMENTS:
+#   - community.proxmox collection installed (ansible-galaxy collection install -r requirements.yml)
+#   - pve_api_* vars set (inventory or extra-vars)
+#   - vault_pve_api_token_secret set in inventory/group_vars/all/vault.yml
+#   - A Debian 13 cloud-init template present on the Proxmox node at pve_template_id
+#
+# MIRRORS: ansible-samba-ad/playbooks/provision-vms.yml (same pattern, same collection)
+
+- name: Create and boot the grommunio VM on Proxmox, then wait for SSH
+  hosts: grommunio_servers
+  gather_facts: false
+  become: false
+  vars:
+    # The vault token secret — no_log in the role tasks that consume it.
+    pve_api_token_secret: "{{ vault_pve_api_token_secret }}" # noqa: var-naming[no-role-prefix]
+  roles:
+    - role: proxmox_vm
+
+  post_tasks:
+    - name: Wait for SSH to come up on the new VM
+      ansible.builtin.wait_for_connection:
+        timeout: "{{ pve_wait_connection_timeout }}"
+      when: provision_vm_enabled | bool

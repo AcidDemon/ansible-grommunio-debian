@@ -1,0 +1,30 @@
+---
+- name: Test grommunio_packages in isolation
+  hosts: grommunio_servers
+  become: true
+  roles:
+    - grommunio_packages
+  post_tasks:
+    - name: Assert core packages are installed
+      ansible.builtin.command: "dpkg -s {{ item }}"
+      changed_when: false
+      loop:
+        - gromox
+        - grommunio-common
+        - grommunio-admin-api
+        - grommunio-admin-web
+        - grommunio-web
+    - name: Assert the three nginx modules are enabled
+      ansible.builtin.stat:
+        path: "/etc/nginx/modules-enabled/50-{{ item }}.conf"
+      register: modlink
+      failed_when: not modlink.stat.exists
+      loop:
+        - mod-vhost-traffic-status
+        - mod-http-brotli-filter
+        - mod-http-brotli-static
+    - name: Assert the stock default site is gone
+      ansible.builtin.stat:
+        path: /etc/nginx/sites-enabled/default
+      register: defsite
+      failed_when: defsite.stat.exists

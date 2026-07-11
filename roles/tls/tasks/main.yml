@@ -1,0 +1,78 @@
+---
+- name: Validate TLS configuration
+  ansible.builtin.assert:
+    that:
+      - tls_mode in ['acme', 'byo', 'selfsigned']
+      - (tls_mode != 'byo') or (tls_byo_cert | length > 0 and tls_byo_key | length > 0)
+      - (tls_mode != 'acme') or (tls_acme_email | length > 0)
+    fail_msg: "tls_mode={{ tls_mode }} is misconfigured (byo needs cert+key paths; acme needs an email)."
+
+- name: Ensure the cert directory exists
+  ansible.builtin.file:
+    path: "{{ tls_cert_path | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Generate a self-signed certificate (test/lab)
+  ansible.builtin.command:
+    cmd: >-
+      openssl req -x509 -newkey rsa:4096 -nodes
+      -keyout "{{ tls_key_path }}" -out "{{ tls_cert_path }}"
+      -days 3650 -subj "/CN={{ grommunio_fqdn }}"
+      -addext "subjectAltName=DNS:{{ grommunio_fqdn }}"
+    creates: "{{ tls_cert_path }}"
+  when: tls_mode == 'selfsigned'
+  notify: Reload nginx
+
+- name: Install the bring-your-own certificate and key
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {src: "{{ tls_byo_cert }}", dest: "{{ tls_cert_path }}", mode: "0644"}
+    - {src: "{{ tls_byo_key }}", dest: "{{ tls_key_path }}", mode: "0600"}
+  when: tls_mode == 'byo'
+  notify: Reload nginx
+
+- name: Fail clearly when acme mode is selected (not yet implemented)
+  ansible.builtin.fail:
+    msg: >-
+      tls_mode=acme is not yet implemented. Set tls_mode=selfsigned (lab) or
+      tls_mode=byo (production with an existing cert) until the certbot/ACME
+      integration is built.
+  when: tls_mode == 'acme'
+
+# NOTE: tls_mode == 'acme' is a production seam — certbot/lego + renewal timer.
+# Not exercised on the 10.x test VM (public ACME cannot validate). Implement the
+# acme branch but do not block the self-signed test path on it.
+
+- name: Restrict the private key
+  ansible.builtin.file:
+    path: "{{ tls_key_path }}"
+    owner: root
+    group: root
+    mode: "0600"
+  when: tls_mode in ['selfsigned', 'byo']
+
+- name: Write the web vhost ssl include
+  ansible.builtin.template:
+    src: ssl_certificate.conf.j2
+    dest: /etc/grommunio-common/nginx/ssl_certificate.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx
+
+- name: Write the admin vhost ssl include
+  ansible.builtin.template:
+    src: ssl_certificate.conf.j2
+    dest: /etc/grommunio-admin-common/nginx-ssl.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx

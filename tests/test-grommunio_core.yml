@@ -1,0 +1,43 @@
+---
+- name: Test grommunio_core in isolation
+  hosts: grommunio_servers
+  become: true
+  roles:
+    - grommunio_packages
+    - tls
+    - grommunio_core
+  post_tasks:
+    - name: grommunio-admin config check is clean
+      ansible.builtin.command: grommunio-admin config check
+      register: cfgchk
+      changed_when: false
+      failed_when: "'valid' not in cfgchk.stdout"
+
+    - name: Core gromox services are active
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+      register: svc
+      failed_when: svc.status.ActiveState != "active"
+      loop:
+        - gromox-http
+        - gromox-zcore
+        - gromox-midb
+        - grommunio-admin-api
+        - nginx
+        - php8.4-fpm
+
+    - name: Admin endpoint answers over TLS (8443)
+      ansible.builtin.uri:
+        url: "https://{{ grommunio_fqdn }}:8443/"
+        validate_certs: false
+        status_code: [200, 302, 401, 403]
+
+    - name: grommunio-admin can query the directory (schema present)
+      ansible.builtin.command: grommunio-admin domain list
+      register: domainlist
+      changed_when: false
+      # rc=1 + "No domains found." is the expected output on an empty but
+      # schema-initialised database.  Any other non-zero rc is a real error.
+      failed_when:
+        - domainlist.rc != 0
+        - "'No domains found' not in domainlist.stdout"

@@ -1,0 +1,24 @@
+---
+- name: Install redis-server
+  ansible.builtin.apt:
+    name: redis-server
+    state: present
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  when: grommunio_redis_enabled
+
+- name: Bind redis to localhost
+  ansible.builtin.lineinfile:
+    path: /etc/redis/redis.conf
+    regexp: '^bind '
+    line: "bind {{ redis_bind_address }} -::1"
+    state: present
+  notify: Restart redis
+  when: grommunio_redis_enabled
+
+- name: Ensure redis is enabled and running
+  ansible.builtin.systemd_service:
+    name: redis-server
+    state: started
+    enabled: true
+  when: grommunio_redis_enabled

@@ -1,0 +1,73 @@
+---
+- name: Test antispam role (rspamd + ClamAV + DKIM)
+  hosts: grommunio_servers
+  become: true
+  roles:
+    - antispam
+  post_tasks:
+    - name: Rspamd service is active and enabled
+      ansible.builtin.systemd_service:
+        name: rspamd
+      register: antispam_rspamd_svc
+      failed_when: antispam_rspamd_svc.status.ActiveState != "active"
+      when: grommunio_antispam_enabled
+
+    - name: ClamAV daemon service is active
+      ansible.builtin.systemd_service:
+        name: clamav-daemon
+      register: antispam_clam_svc
+      failed_when: antispam_clam_svc.status.ActiveState != "active"
+      when: grommunio_antispam_enabled
+
+    - name: Rspamd milter is listening on 127.0.0.1:11332
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 11332
+        state: started
+        timeout: 10
+      when: grommunio_antispam_enabled
+
+    - name: DKIM private key exists for primary domain
+      ansible.builtin.stat:
+        path: "{{ antispam_dkim_key_dir }}/{{ grommunio_primary_domain }}.{{ antispam_dkim_selector }}.key"
+      register: antispam_dkim_key_stat
+      failed_when: not antispam_dkim_key_stat.stat.exists
+      when: grommunio_antispam_enabled
+
+    - name: DKIM public key file exists for Task 3
+      ansible.builtin.stat:
+        path: "{{ antispam_dkim_pubkey_dir }}/{{ grommunio_primary_domain }}.{{ antispam_dkim_selector }}.pub"
+      register: antispam_dkim_pub_stat
+      failed_when: not antispam_dkim_pub_stat.stat.exists
+      when: grommunio_antispam_enabled
+
+    - name: Postfix smtpd_milters references rspamd socket
+      ansible.builtin.command: postconf smtpd_milters
+      register: antispam_pf_milters
+      changed_when: false
+      failed_when: "'11332' not in antispam_pf_milters.stdout"
+      when: grommunio_antispam_enabled
+
+    - name: Rspamd DKIM signing config is deployed
+      ansible.builtin.stat:
+        path: /etc/rspamd/local.d/dkim_signing.conf
+      register: antispam_dkim_conf_stat
+      failed_when: not antispam_dkim_conf_stat.stat.exists
+      when: grommunio_antispam_enabled
+
+    - name: Rspamd configuration is syntactically valid
+      ansible.builtin.command: rspamadm configtest
+      register: antispam_configtest
+      changed_when: false
+      failed_when: >-
+        'syntax OK' not in antispam_configtest.stdout and
+        'syntax OK' not in antispam_configtest.stderr
+      when: grommunio_antispam_enabled
+
+    - name: Rspamd effective DKIM selector is our configured selector
+      ansible.builtin.command: rspamadm configdump dkim_signing
+      register: antispam_dkim_configdump
+      changed_when: false
+      failed_when: >-
+        antispam_dkim_selector not in antispam_dkim_configdump.stdout
+      when: grommunio_antispam_enabled

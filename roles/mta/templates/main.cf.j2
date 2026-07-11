@@ -1,0 +1,72 @@
+# Managed by Ansible (mta role)
+# Postfix main.cf — edge MTA in front of gromox-delivery-queue
+
+# --- Identity ---
+myhostname = {{ grommunio_fqdn }}
+mydomain = {{ grommunio_primary_domain }}
+myorigin = $myhostname
+inet_interfaces = all
+inet_protocols = all
+
+# --- Accepted mail ---
+# Do NOT list virtual domains here; they are in virtual_mailbox_domains.
+mydestination = localhost
+local_recipient_maps =
+local_transport = error:local delivery disabled
+
+# --- Virtual mailbox domains (grommunio) ---
+virtual_mailbox_domains = mysql:/etc/postfix/mysql_virtual_domains.cf
+virtual_mailbox_maps = mysql:/etc/postfix/mysql_virtual_mailboxes.cf
+virtual_alias_maps = mysql:/etc/postfix/mysql_virtual_alias.cf
+
+# Hand local-domain mail to gromox-delivery-queue (relocated to :{{ mta_gromox_inbound_port }})
+virtual_transport = smtp:[127.0.0.1]:{{ mta_gromox_inbound_port }}
+
+# --- Relay / smarthost ---
+{% if mta_mode == 'smarthost' %}
+relayhost = [{{ mta_smarthost_host }}]:{{ mta_smarthost_port }}
+smtp_sasl_auth_enable = yes
+smtp_sasl_password_maps = hash:/etc/postfix/sasl_passwd
+smtp_sasl_security_options = noanonymous
+smtp_tls_security_level = encrypt
+{% else %}
+relayhost =
+{% endif %}
+
+# --- Relay posture ---
+# Trust only loopback: gromox relays outbound from 127.0.0.1 via
+# outgoing_smtp_url=smtp://127.0.0.1:25/. Do NOT widen mynetworks or both
+# gromox outbound and the anti-relay posture change.
+mynetworks = 127.0.0.0/8, [::1]/128
+smtpd_relay_restrictions = permit_mynetworks, permit_sasl_authenticated, reject_unauth_destination
+smtpd_helo_required = yes
+
+# Edge sanity rejects (malformed envelopes); relay is handled by smtpd_relay_restrictions.
+smtpd_recipient_restrictions =
+    permit_mynetworks,
+    permit_sasl_authenticated,
+    reject_non_fqdn_recipient,
+    reject_non_fqdn_sender,
+    reject_unknown_recipient_domain,
+    permit
+smtpd_data_restrictions = reject_unauth_pipelining
+
+# --- TLS (inbound) ---
+smtpd_tls_cert_file = {{ postfix_tls_cert }}
+smtpd_tls_key_file = {{ postfix_tls_key }}
+smtpd_tls_security_level = may
+smtpd_tls_protocols = >=TLSv1.2
+smtpd_tls_mandatory_protocols = >=TLSv1.2
+smtpd_tls_session_cache_database = btree:${data_directory}/smtpd_scache
+smtp_tls_session_cache_database = btree:${data_directory}/smtp_scache
+smtpd_tls_loglevel = 1
+
+# --- Milters (rspamd; Task 2 starts rspamd — socket must exist first) ---
+# milter_default_action = accept ensures Postfix works before rspamd is up.
+milter_default_action = accept
+smtpd_milters = inet:127.0.0.1:11332
+non_smtpd_milters = inet:127.0.0.1:11332
+
+# --- Misc ---
+readme_directory = no
+compatibility_level = 3.6

@@ -1,0 +1,67 @@
+---
+- name: Install MariaDB server and the Python client lib
+  ansible.builtin.apt:
+    name:
+      - mariadb-server
+      - python3-pymysql
+    state: present
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+
+- name: Drop the grommunio tuning config
+  ansible.builtin.template:
+    src: grommunio-tuning.cnf.j2
+    dest: /etc/mysql/mariadb.conf.d/90-grommunio.cnf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart mariadb
+
+- name: Ensure MariaDB is enabled and running
+  ansible.builtin.systemd_service:
+    name: mariadb
+    state: started
+    enabled: true
+
+- name: Flush handlers so tuning applies before DB operations
+  ansible.builtin.meta: flush_handlers
+
+- name: Set the MariaDB root password (uses unix_socket on first run)
+  community.mysql.mysql_user:
+    name: root
+    password: "{{ vault_mariadb_root_password }}"
+    host_all: true
+    login_unix_socket: /run/mysqld/mysqld.sock
+    state: present
+  no_log: true
+
+- name: Write the root .my.cnf for idempotent subsequent runs
+  ansible.builtin.copy:
+    dest: /root/.my.cnf
+    owner: root
+    group: root
+    mode: "0600"
+    content: |
+      [client]
+      user=root
+      password={{ vault_mariadb_root_password }}
+  no_log: true
+
+- name: Create the grommunio database
+  community.mysql.mysql_db:
+    name: "{{ grommunio_db_name }}"
+    encoding: utf8mb4
+    collation: utf8mb4_general_ci
+    state: present
+
+- name: Create the grommunio DB user with privileges on its database
+  community.mysql.mysql_user:
+    name: "{{ grommunio_db_user }}"
+    password: "{{ vault_grommunio_db_password }}"
+    host: "{{ item }}"
+    priv: "{{ grommunio_db_name }}.*:ALL"
+    state: present
+  no_log: true
+  loop:
+    - localhost
+    - 127.0.0.1

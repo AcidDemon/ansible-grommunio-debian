@@ -1,0 +1,34 @@
+---
+# All tasks gated on grommunio_files_enabled; when false this role is a no-op.
+
+# grommunio-web bundles the Files plugin at /usr/share/grommunio-web/plugins/files.
+# No extra package is needed — just configure config-files.php and ensure the cache dir.
+#
+# WebDAV backend: the filesbackendDefault plugin provides a SabreDAV/WebDAV backend TYPE.
+# Backends are per-user accounts stored in the MAPI settings store; there is no admin-level
+# system-default backend configurable via config-files.php.
+# Users add their backend in: grommunio Web → Settings → Files → Add account
+#   Backend: WebDAV   URL: https://<fqdn>/dav/   (credentials: their grommunio login)
+
+- name: Ensure Files plugin cache directory exists
+  ansible.builtin.file:
+    path: "{{ grommunio_files_cache_dir }}"
+    state: directory
+    owner: "{{ grommunio_files_web_user }}"
+    group: "{{ grommunio_files_web_group }}"
+    mode: "0750"
+  when: grommunio_files_enabled
+
+- name: Template config-files.php (single-owner; ONLYOFFICE flag driven by grommunio_files_onlyoffice_enable)
+  ansible.builtin.template:
+    src: config-files.php.j2
+    dest: /etc/grommunio-web/config-files.php
+    owner: root
+    group: root
+    mode: "0644"
+  when: grommunio_files_enabled
+  notify: Reload php-fpm
+
+- name: Flush handlers so php-fpm is reloaded before post-tests
+  ansible.builtin.meta: flush_handlers
+  when: grommunio_files_enabled

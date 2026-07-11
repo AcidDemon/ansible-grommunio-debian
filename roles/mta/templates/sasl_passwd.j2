@@ -1,0 +1,3 @@
+# Managed by Ansible (mta) — smarthost SASL credentials
+# postmap is run on this file; the .db output is what Postfix uses.
+[{{ mta_smarthost_host }}]:{{ mta_smarthost_port }} {{ mta_smarthost_user | default('') }}:{{ vault_mta_smarthost_password }}

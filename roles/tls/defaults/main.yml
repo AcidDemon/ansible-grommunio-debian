@@ -1,0 +1,7 @@
+---
+tls_mode: selfsigned                       # acme | byo | selfsigned
+tls_cert_path: /etc/grommunio-common/ssl/grommunio.crt
+tls_key_path: /etc/grommunio-common/ssl/grommunio.key
+tls_acme_email: ""
+tls_byo_cert: ""
+tls_byo_key: ""

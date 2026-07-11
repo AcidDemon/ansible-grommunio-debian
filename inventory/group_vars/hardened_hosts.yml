@@ -1,0 +1,22 @@
+---
+# Hardening layer (fleet template). Applied via the `hardened_hosts` supergroup +
+# `import_playbook: acidnetworks.hardening_debian.harden` (final play in site.yml).
+harden_manage_os_base: false
+admin_user: "{{ ansible_user | default('root') }}"
+deploy_user: ansible
+ssh_allow_groups:
+  - sudo
+harden_safe_rollback: true
+harden_rollback_minutes: 20
+crowdsec_enabled: true
+crowdsec_console_enroll: false
+fail2ban_enabled: true
+ssh_2fa_totp_enabled: false
+ssh_2fa_fido2_enabled: false
+aide_enabled: true
+aide_init: true
+lynis_enabled: true
+rkhunter_enabled: true
+chkrootkit_enabled: true
+security_reporting_enabled: false
+hardening_misc_msmtp: false

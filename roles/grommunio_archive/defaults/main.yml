@@ -1,0 +1,23 @@
+---
+# Toggle: when false this entire role is a no-op (gated by grommunio_archive_enabled).
+# grommunio_archive_enabled is defined in inventory/group_vars/all/main.yml (default: false).
+#
+# BACKEND STATUS (HONEST):
+#   grommunio-archive (the /archive/ backend that serves PLUGIN_ARCHIVE_URL) is
+#   openSUSE-only.  There is NO grommunio-archive package in the grommunio Debian
+#   repository.  This role enables the grommunio-web archive PLUGIN (the Archive tab
+#   appears in the grommunio-web UI) and sets PLUGIN_ARCHIVE_URL to the configured
+#   host, but the /archive/ endpoint will return 404 on a Debian system unless an
+#   external archive backend is deployed separately.
+#
+#   Gromox does NOT provide an HTTP /archive/ endpoint.  The archive plugin simply
+#   opens an iframe to PLUGIN_ARCHIVE_URL; it is an external web application.
+#   There is no IMAP-based fallback built into the plugin.
+
+# --- Config file path ---
+grommunio_archive_config_php: "/etc/grommunio-web/config-archive.php"  # noqa: var-naming[no-role-prefix]
+
+# --- Plugin settings ---
+grommunio_archive_user_default_enable: true  # noqa: var-naming[no-role-prefix]
+grommunio_archive_url: "https://{{ grommunio_fqdn }}/archive/"  # noqa: var-naming[no-role-prefix]
+grommunio_archive_autostart: false  # noqa: var-naming[no-role-prefix]

@@ -1,0 +1,30 @@
+---
+- name: Download and dearmor the grommunio GPG key
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail &&
+      curl -fsSL {{ grommunio_repo_key_url }} |
+      gpg --dearmor --yes --output {{ grommunio_repo_keyring }}
+    creates: "{{ grommunio_repo_keyring }}"
+  args:
+    executable: /bin/bash
+
+- name: Ensure the keyring is world-readable
+  ansible.builtin.file:
+    path: "{{ grommunio_repo_keyring }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Template the deb822 grommunio sources file
+  ansible.builtin.template:
+    src: grommunio.sources.j2
+    dest: /etc/apt/sources.list.d/grommunio.sources
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Refresh apt cache so the grommunio repo is immediately visible
+  ansible.builtin.apt:
+    update_cache: true
+  changed_when: false

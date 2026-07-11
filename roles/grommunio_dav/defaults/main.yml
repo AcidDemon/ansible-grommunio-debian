@@ -1,0 +1,6 @@
+---
+# Toggle: when false this entire role is a no-op (gated by grommunio_dav_enabled).
+# grommunio_dav_enabled is defined in group_vars/all/main.yml (default: true).
+
+# Package to install — override to pin a version if needed.
+grommunio_dav_package: grommunio-dav  # noqa: var-naming[no-role-prefix]

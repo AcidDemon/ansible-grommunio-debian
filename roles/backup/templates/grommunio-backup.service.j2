@@ -1,0 +1,16 @@
+# {{ ansible_managed }}
+[Unit]
+Description=grommunio backup (DB dump + mailbox tree + configs)
+Documentation=https://docs.grommunio.com/
+After=network.target mariadb.service
+ConditionPathExists=/root/.my.cnf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/grommunio-backup.sh
+User=root
+Group=root
+# Best-effort I/O niceness to avoid starving the live mail stack.
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6

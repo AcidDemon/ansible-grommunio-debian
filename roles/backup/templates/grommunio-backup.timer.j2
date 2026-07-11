@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Scheduled grommunio backup (daily)
+Documentation=https://docs.grommunio.com/
+
+[Timer]
+OnCalendar={{ backup_oncalendar }}
+Persistent=true
+RandomizedDelaySec=300
+Unit=grommunio-backup.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,61 @@
+---
+- name: Test mail_dns role (DNS records output)
+  hosts: grommunio_servers
+  become: true
+  roles:
+    - antispam
+    - mail_dns
+  post_tasks:
+    - name: DNS records file exists at /root/grommunio-dns-records.txt
+      ansible.builtin.stat:
+        path: /root/grommunio-dns-records.txt
+      register: mail_dns_records_stat
+      failed_when: not mail_dns_records_stat.stat.exists
+
+    - name: DNS records file is world-readable (mode 0644)
+      ansible.builtin.stat:
+        path: /root/grommunio-dns-records.txt
+      register: mail_dns_records_mode
+      failed_when: mail_dns_records_mode.stat.mode != "0644"
+
+    - name: DNS records file contains an MX record
+      ansible.builtin.command:
+        cmd: grep -qF "IN MX" /root/grommunio-dns-records.txt
+      changed_when: false
+
+    - name: DNS records file contains SPF TXT record
+      ansible.builtin.command:
+        cmd: grep -qF "v=spf1" /root/grommunio-dns-records.txt
+      changed_when: false
+
+    - name: DNS records file contains DMARC TXT record
+      ansible.builtin.command:
+        cmd: grep -qF "_dmarc" /root/grommunio-dns-records.txt
+      changed_when: false
+
+    - name: DNS records file contains DKIM TXT record (when antispam enabled)
+      ansible.builtin.command:
+        cmd: "grep -qF '{{ antispam_dkim_selector }}._domainkey' /root/grommunio-dns-records.txt"
+      changed_when: false
+      when: grommunio_antispam_enabled
+
+    - name: DNS records file contains autodiscover CNAME
+      ansible.builtin.command:
+        cmd: grep -qF "autodiscover" /root/grommunio-dns-records.txt
+      changed_when: false
+
+    - name: DNS records file contains autoconfig CNAME
+      ansible.builtin.command:
+        cmd: grep -qF "autoconfig" /root/grommunio-dns-records.txt
+      changed_when: false
+
+    - name: DNS records file contains SRV autodiscover record
+      ansible.builtin.command:
+        cmd: grep -qF "_autodiscover._tcp" /root/grommunio-dns-records.txt
+      changed_when: false
+
+    - name: DKIM record note present when antispam disabled
+      ansible.builtin.command:
+        cmd: grep -qiF "dkim" /root/grommunio-dns-records.txt
+      changed_when: false
+      when: not grommunio_antispam_enabled

@@ -1,0 +1,30 @@
+---
+# All tasks gated on grommunio_archive_enabled; when false this role is a complete no-op.
+#
+# WHAT THIS ROLE DOES:
+#   Templates /etc/grommunio-web/config-archive.php to enable the Archive plugin
+#   (PLUGIN_ARCHIVE_USER_DEFAULT_ENABLE = true).  The Archive tab will appear in
+#   grommunio-web for all users by default.
+#
+# WHAT THIS ROLE DOES NOT DO (and CANNOT do on Debian):
+#   The archive backend (grommunio-archive) that serves PLUGIN_ARCHIVE_URL (/archive/)
+#   is openSUSE-only.  There is no grommunio-archive package in the Debian repository.
+#   The /archive/ endpoint will return 404.  Gromox does not provide this endpoint.
+#   The plugin opens an iframe to PLUGIN_ARCHIVE_URL; without a backend, the tab
+#   loads but shows a 404 page.  This is the best-effort Debian situation.
+
+# --- Template /etc/grommunio-web/config-archive.php ---
+- name: Template /etc/grommunio-web/config-archive.php (enable archive plugin)
+  ansible.builtin.template:
+    src: config-archive.php.j2
+    dest: "{{ grommunio_archive_config_php }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload php-fpm
+  when: grommunio_archive_enabled | bool
+
+# --- Flush handlers (php-fpm reload) ---
+- name: Flush handlers (php-fpm reload)
+  ansible.builtin.meta: flush_handlers
+  when: grommunio_archive_enabled | bool

@@ -1,0 +1,64 @@
+---
+# All tasks gated on ldap_sync_enabled; when false this role is a complete no-op.
+#
+# WHAT THIS ROLE DOES:
+#   1. Templates /etc/gromox/ldap_adaptor.cfg (shared by gromox + grommunio-admin-api).
+#      The bind password is handled with no_log.
+#   2. Runs 'grommunio-admin ldap reload' — expected to fail gracefully when the
+#      LDAP server is unreachable (no directory on this test box); failed_when: false.
+#   3. Optionally runs 'grommunio-admin ldap downsync --complete' when
+#      ldap_sync_downsync=true (requires a reachable LDAP/AD directory).
+#
+# WHAT THIS ROLE DOES NOT DO:
+#   A real 'downsync' needs a reachable directory (e.g. ansible-samba-ad Samba AD).
+#   Set ldap_sync_downsync=true only when the directory is reachable.
+#   The primary verifiable deliverable is: the config file is correctly templated
+#   and 'grommunio-admin ldap show' reflects the configured host/base.
+
+# --- Template /etc/gromox/ldap_adaptor.cfg ---
+- name: Template /etc/gromox/ldap_adaptor.cfg (LDAP connection + sync config)
+  ansible.builtin.template:
+    src: ldap_adaptor.cfg.j2
+    dest: "{{ ldap_sync_config_path }}"
+    owner: grommunio
+    group: gromoxcf
+    mode: "0640"
+  no_log: true
+  when: ldap_sync_enabled | bool
+
+# --- Reload LDAP config in admin-api ---
+# This will fail when the directory server is unreachable (expected on test boxes
+# without a live LDAP/AD).  failed_when: false lets the play continue; the result
+# is registered and displayed for diagnosis.
+- name: Reload LDAP config (grommunio-admin ldap reload)
+  ansible.builtin.command:
+    cmd: timeout 15 /usr/sbin/grommunio-admin ldap reload
+  register: ldap_reload_result  # noqa: var-naming[no-role-prefix]
+  changed_when: false
+  failed_when: false
+  when: ldap_sync_enabled | bool
+
+- name: Show ldap reload result (for diagnosis)
+  ansible.builtin.debug:
+    msg: "{{ ldap_reload_result.stdout | default('') }} {{ ldap_reload_result.stderr | default('') }}"
+  when: ldap_sync_enabled | bool
+
+# --- Downsync (guarded — requires a reachable directory) ---
+# Set ldap_sync_downsync=true only when an LDAP/AD server is reachable.
+# Full user import needs ansible-samba-ad (or another LDAP server) to be reachable.
+- name: Run LDAP downsync (requires reachable directory — gated by ldap_sync_downsync)
+  ansible.builtin.command:
+    cmd: /usr/sbin/grommunio-admin ldap downsync --complete
+  register: ldap_downsync_result  # noqa: var-naming[no-role-prefix]
+  changed_when: "'Synchronized' in ldap_downsync_result.stdout or 'imported' in ldap_downsync_result.stdout"
+  failed_when: false
+  when:
+    - ldap_sync_enabled | bool
+    - ldap_sync_downsync | bool
+
+- name: Show downsync result
+  ansible.builtin.debug:
+    msg: "{{ ldap_downsync_result.stdout | default('') }} {{ ldap_downsync_result.stderr | default('') }}"
+  when:
+    - ldap_sync_enabled | bool
+    - ldap_sync_downsync | bool

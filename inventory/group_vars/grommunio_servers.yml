@@ -1,0 +1,3 @@
+---
+# Role differentiators for the grommunio_servers group go here.
+# All-in-one currently needs nothing beyond group_vars/all.

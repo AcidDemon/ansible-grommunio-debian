@@ -1,0 +1,231 @@
+---
+# All tasks gated on grommunio_meet_enabled; when false this role is a no-op.
+#
+# grommunio-meet wraps Jitsi Meet (prosody + jicofo + jitsi-videobridge2 + coturn).
+#
+# Install sequence:
+#   1. Install grommunio-meet-setup (adds Jitsi/Prosody apt repos + helper scripts).
+#   2. Run grommunio-meet-repos to add the Jitsi apt repo + Prosody apt repo.
+#   3. Preseed debconf so the jitsi-meet package install is fully noninteractive.
+#   4. Install grommunio-meet (pulls jitsi-meet, prosody, jicofo, jvb2, coturn, lua...).
+#   5. Run grommunio-meet-reconfigure to wire Jitsi to our FQDN + cert (noninteractive).
+#   6. Disable the Jitsi nginx vhost (which would steal :443).  The grommunio
+#      nginx serves jitsi-meet assets directly via alias + SSI under /meet/.
+#   7. Template nginx /meet/ location in grommunio-common/nginx/locations.d/.
+#   8. Ensure Jitsi services are enabled + started (prosody, jicofo, jvb2, coturn).
+#   9. Template /etc/grommunio-web/config-meet.php (plugin enable + base URL).
+#  10. Validate nginx + reload.
+#
+# nginx conflict:
+#   grommunio-meet-reconfigure creates /etc/nginx/sites-available/<fqdn>.conf and
+#   symlinks it to sites-enabled, binding :443 and :80.  We remove the symlink after
+#   reconfigure so the grommunio nginx (conf.d/grommunio.conf) keeps full control of
+#   :443.  Instead of proxying to Jitsi's own nginx, we serve the jitsi-meet web
+#   assets directly via nginx alias + SSI at /meet/, and proxy BOSH/WebSocket
+#   requests directly to prosody on :5280.
+#
+# RAM note: jitsi-videobridge2 uses a JVM with 512MB default heap.
+#   The VM had ~5.3GB available at task start (chat+office running).
+#   If jvb2 fails to start due to OOM, the role still succeeds at the install/config
+#   level; the report documents the service status.
+
+# --- Step 1: Install grommunio-meet-setup (adds Jitsi/Prosody repo scripts) ---
+- name: Install grommunio-meet-setup package
+  ansible.builtin.apt:
+    name: "{{ grommunio_meet_setup_package }}"
+    state: present
+    install_recommends: true
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  when: grommunio_meet_enabled | bool
+
+# --- Step 2: Run grommunio-meet-repos to add Jitsi + Prosody apt repos ---
+- name: Check if Jitsi apt repo already configured
+  ansible.builtin.stat:
+    path: /etc/apt/sources.list.d/jitsi.sources
+  register: grommunio_meet_jitsi_sources  # noqa: var-naming[no-role-prefix]
+  when: grommunio_meet_enabled | bool
+
+- name: Run grommunio-meet-repos to add Jitsi + Prosody apt repos
+  ansible.builtin.command:
+    cmd: /usr/sbin/grommunio-meet-repos
+  changed_when: true
+  when:
+    - grommunio_meet_enabled | bool
+    - not grommunio_meet_jitsi_sources.stat.exists
+
+- name: Apt-get update after adding Jitsi repos
+  ansible.builtin.apt:
+    update_cache: true
+  when:
+    - grommunio_meet_enabled | bool
+    - not grommunio_meet_jitsi_sources.stat.exists
+
+# --- Step 3: Preseed debconf for noninteractive jitsi-meet install ---
+- name: Preseed debconf for jitsi-meet (hostname + cert)
+  ansible.builtin.debconf:
+    name: "{{ item.name }}"
+    question: "{{ item.question }}"
+    value: "{{ item.value }}"
+    vtype: "{{ item.vtype }}"
+  loop:
+    - name: jitsi-meet-web-config
+      question: jitsi-meet/cert-choice
+      value: "I want to use my own certificate"
+      vtype: select
+    - name: jitsi-meet-web-config
+      question: jitsi-meet/cert-path-crt
+      value: "{{ grommunio_meet_cert_file }}"
+      vtype: string
+    - name: jitsi-meet-web-config
+      question: jitsi-meet/cert-path-key
+      value: "{{ grommunio_meet_key_file }}"
+      vtype: string
+    - name: jitsi-meet-web-config
+      question: jitsi-videobridge/jvb-hostname
+      value: "{{ grommunio_fqdn }}"
+      vtype: string
+    - name: jitsi-videobridge2
+      question: jitsi-videobridge/jvb-hostname
+      value: "{{ grommunio_fqdn }}"
+      vtype: string
+    - name: jicofo
+      question: jitsi-videobridge/jvb-hostname
+      value: "{{ grommunio_fqdn }}"
+      vtype: string
+    - name: jitsi-meet-prosody
+      question: jitsi-videobridge/jvb-hostname
+      value: "{{ grommunio_fqdn }}"
+      vtype: string
+    - name: jitsi-meet-turnserver
+      question: jitsi-videobridge/jvb-hostname
+      value: "{{ grommunio_fqdn }}"
+      vtype: string
+  when: grommunio_meet_enabled | bool
+
+# --- Step 3b: Pre-resolve any half-configured packages before main install ---
+# onlyoffice-documentserver may be in 'iF' (half-configured) state due to its
+# postinst debconf frontend issue.  Running dpkg --configure with force-all
+# allows apt to proceed even if the postinst exits non-zero.
+- name: Attempt to resolve half-configured packages (pre-install cleanup)
+  ansible.builtin.command:
+    cmd: dpkg --configure -a --force-all
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  changed_when: false
+  failed_when: false
+  when: grommunio_meet_enabled | bool
+
+# --- Step 4: Install grommunio-meet (pulls jitsi-meet + full Jitsi stack) ---
+# This is the heavy step: jitsi-meet pulls prosody, jicofo, jvb2, coturn, lua*.
+# DEBIAN_FRONTEND=noninteractive prevents interactive prompts.
+- name: Install grommunio-meet package (Jitsi stack)
+  ansible.builtin.apt:
+    name: "{{ grommunio_meet_package }}"
+    state: present
+    install_recommends: true
+    dpkg_options: "force-confdef,force-confold,force-all"
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  when: grommunio_meet_enabled | bool
+
+# --- Step 5: Run grommunio-meet-reconfigure to wire FQDN + cert (noninteractive) ---
+# Uses -x upload (provide our own cert) + our grommunio TLS cert.
+# This runs dpkg-reconfigure on all jitsi packages and writes the nginx vhost.
+- name: Check if grommunio-meet has been reconfigured (Jitsi config exists)
+  ansible.builtin.stat:
+    path: "/etc/jitsi/meet/{{ grommunio_fqdn }}-config.js"
+  register: grommunio_meet_jitsi_config  # noqa: var-naming[no-role-prefix]
+  when: grommunio_meet_enabled | bool
+
+- name: Run grommunio-meet-reconfigure with FQDN + existing TLS cert
+  ansible.builtin.command:
+    cmd: >-
+      /usr/sbin/grommunio-meet-reconfigure
+      -x upload
+      -c {{ grommunio_meet_cert_file | quote }}
+      -k {{ grommunio_meet_key_file | quote }}
+      {{ grommunio_fqdn | quote }}
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  register: grommunio_meet_reconfigure_result  # noqa: var-naming[no-role-prefix]
+  changed_when: true
+  # grommunio-meet-reconfigure exits non-zero if some packages error; capture and continue
+  failed_when: false
+  when:
+    - grommunio_meet_enabled | bool
+    - not grommunio_meet_jitsi_config.stat.exists
+
+# --- Step 6: Disable the Jitsi nginx vhost (it would steal :443 from grommunio) ---
+# grommunio-meet-reconfigure creates /etc/nginx/sites-enabled/<fqdn>.conf
+# We remove the sites-enabled symlink; the sites-available file stays for reference.
+# We do NOT need Jitsi's own nginx — grommunio nginx serves the assets directly.
+- name: Disable Jitsi nginx vhost (prevent :443 conflict with grommunio nginx)
+  ansible.builtin.file:
+    path: "{{ grommunio_meet_jitsi_nginx_site }}"
+    state: absent
+  notify: Reload nginx
+  when: grommunio_meet_enabled | bool
+
+# --- Step 7: Template nginx /meet/ location (alias + SSI, inside grommunio nginx vhost) ---
+- name: Template grommunio-meet nginx location (alias + SSI for Jitsi web UI)
+  ansible.builtin.template:
+    src: grommunio-meet.conf.j2
+    dest: "{{ grommunio_meet_nginx_location_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx
+  when: grommunio_meet_enabled | bool
+
+# --- Step 8: Enable + start Jitsi services ---
+- name: Enable and start prosody (XMPP server for Jitsi)
+  ansible.builtin.systemd_service:
+    name: prosody
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: grommunio_meet_enabled | bool
+  failed_when: false  # may not be fully configured yet
+
+- name: Enable and start jicofo (Jitsi conference focus)
+  ansible.builtin.systemd_service:
+    name: jicofo
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: grommunio_meet_enabled | bool
+  failed_when: false
+
+- name: Enable and start jitsi-videobridge2 (JVB media bridge, JVM process)
+  ansible.builtin.systemd_service:
+    name: jitsi-videobridge2
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: grommunio_meet_enabled | bool
+  failed_when: false  # JVM may OOM on constrained VMs; we document this
+
+- name: Enable and start coturn (TURN server for NAT traversal)
+  ansible.builtin.systemd_service:
+    name: coturn
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: grommunio_meet_enabled | bool
+  failed_when: false
+
+# --- Step 9: Template /etc/grommunio-web/config-meet.php (plugin enable + URL) ---
+- name: Template /etc/grommunio-web/config-meet.php (enable meet plugin)
+  ansible.builtin.template:
+    src: config-meet.php.j2
+    dest: "{{ grommunio_meet_config_php }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: grommunio_meet_enabled | bool
+
+# --- Step 10: Flush handlers (nginx reload) ---
+- name: Flush handlers (nginx reload)
+  ansible.builtin.meta: flush_handlers
+  when: grommunio_meet_enabled | bool

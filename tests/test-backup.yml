@@ -1,0 +1,103 @@
+---
+# Step 1 (RED): tests run before role exists → expected to FAIL.
+# Step 6 (GREEN): after role implementation → must PASS.
+#
+# When backup_enabled is false (default) this entire play is a no-op.
+#
+# WHAT IS VERIFIED (when backup_enabled=true):
+#   1. /usr/local/sbin/grommunio-backup.sh exists (mode 0750).
+#   2. /etc/systemd/system/grommunio-backup.service exists.
+#   3. /etc/systemd/system/grommunio-backup.timer exists.
+#   4. The timer unit is enabled (in systemd).
+#   5. The backup dir exists (default /var/backups/grommunio).
+#   6. Manual run of the service produces at least one .sql.gz + one .tar.gz in the backup dir.
+#   7. The produced archives are non-empty.
+#   8. grommunio-web :443 still responds (existing services unbroken).
+#
+# WHAT IS NOT VERIFIED:
+#   Full restore — we only assert archive files are non-empty and named correctly.
+
+- name: Test backup role (script + service + timer + real archive produced)
+  hosts: grommunio_servers
+  become: true
+  roles:
+    - backup
+  post_tasks:
+    - name: Backup script /usr/local/sbin/grommunio-backup.sh exists (mode 0750)
+      ansible.builtin.stat:
+        path: /usr/local/sbin/grommunio-backup.sh
+      register: backup_script  # noqa: var-naming[no-role-prefix]
+      failed_when: not backup_script.stat.exists or backup_script.stat.mode != '0750'
+      when: backup_enabled | bool
+
+    - name: Systemd service unit exists
+      ansible.builtin.stat:
+        path: /etc/systemd/system/grommunio-backup.service
+      register: backup_service  # noqa: var-naming[no-role-prefix]
+      failed_when: not backup_service.stat.exists
+      when: backup_enabled | bool
+
+    - name: Systemd timer unit exists
+      ansible.builtin.stat:
+        path: /etc/systemd/system/grommunio-backup.timer
+      register: backup_timer  # noqa: var-naming[no-role-prefix]
+      failed_when: not backup_timer.stat.exists
+      when: backup_enabled | bool
+
+    - name: Timer unit is enabled
+      ansible.builtin.command:
+        cmd: systemctl is-enabled grommunio-backup.timer
+      register: timer_enabled  # noqa: var-naming[no-role-prefix]
+      changed_when: false
+      failed_when: timer_enabled.stdout | trim != 'enabled'
+      when: backup_enabled | bool
+      # noqa: command-instead-of-module — systemd_service has no 'is-enabled' query; command is the right tool here
+
+    - name: Backup directory exists
+      ansible.builtin.stat:
+        path: "{{ backup_dir }}"
+      register: backup_dir_stat  # noqa: var-naming[no-role-prefix]
+      failed_when: not backup_dir_stat.stat.exists
+      when: backup_enabled | bool
+
+    - name: Run grommunio-backup.service once (produce an archive)
+      ansible.builtin.systemd_service:
+        name: grommunio-backup.service
+        state: started
+      when: backup_enabled | bool
+
+    - name: Wait up to 120 s for the DB dump to appear in backup_dir (recurse into timestamp subdir)
+      ansible.builtin.find:
+        paths: "{{ backup_dir }}"
+        patterns: "*.sql.gz"
+        recurse: true
+      register: sql_archives  # noqa: var-naming[no-role-prefix]
+      until: sql_archives.files | length > 0
+      retries: 12
+      delay: 10
+      when: backup_enabled | bool
+
+    - name: Assert at least one non-empty SQL dump was produced
+      ansible.builtin.assert:
+        that:
+          - sql_archives.files | length > 0
+          - sql_archives.files[0].size > 0
+        fail_msg: "No non-empty SQL dump found under {{ backup_dir }}"
+      when: backup_enabled | bool
+
+    - name: Assert at least one non-empty tar archive was produced
+      ansible.builtin.find:
+        paths: "{{ backup_dir }}"
+        patterns: "*.tar.gz"
+        recurse: true
+      register: tar_archives  # noqa: var-naming[no-role-prefix]
+      failed_when: tar_archives.files | length == 0 or tar_archives.files[0].size == 0
+      when: backup_enabled | bool
+
+    - name: Grommunio-web port 443 still responds (backup did not break web)
+      ansible.builtin.uri:
+        url: "https://127.0.0.1/"
+        validate_certs: false
+        status_code: [200, 301, 302, 401, 403]
+        timeout: 10
+      when: backup_enabled | bool

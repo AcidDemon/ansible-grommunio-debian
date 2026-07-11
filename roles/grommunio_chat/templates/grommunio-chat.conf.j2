@@ -1,0 +1,22 @@
+# Managed by Ansible (grommunio_chat role) — do not edit manually.
+# Proxy /chat/ to Mattermost (grommunio-chat) on port {{ grommunio_chat_listen_port }}.
+# WebSocket proxying is required by Mattermost; the grommunio nginx.conf already
+# defines map $http_upgrade $proxy_connection, so $proxy_connection is available here.
+#
+# IMPORTANT: proxy_pass WITHOUT trailing slash — Mattermost's SiteURL is set to
+# https://fqdn/chat (with /chat subpath) and it redirects API calls to /chat/*,
+# so the full path (including /chat/) must reach the backend unchanged.
+location /chat/ {
+    proxy_pass http://{{ grommunio_chat_listen_host }}:{{ grommunio_chat_listen_port }};
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $proxy_connection;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $the_scheme;
+    proxy_read_timeout 3600;
+    proxy_send_timeout 3600;
+    proxy_connect_timeout 75s;
+    proxy_buffering off;
+}

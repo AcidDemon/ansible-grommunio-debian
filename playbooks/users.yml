@@ -1,0 +1,6 @@
+---
+- name: Manage grommunio domains and users
+  hosts: grommunio_servers
+  become: true
+  roles:
+    - grommunio_provision

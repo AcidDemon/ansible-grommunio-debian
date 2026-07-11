@@ -1,0 +1,8 @@
+# Managed by Ansible (grommunio_core)
+# DB keys confirmed from /usr/share/grommunio-admin-api/orm/__init__.py:
+#   _loadDBConfig() reads DB.user, DB.pass, DB.database, DB.host, DB.port
+DB:
+  host: '127.0.0.1'
+  user: '{{ grommunio_db_user }}'
+  pass: '{{ vault_grommunio_db_password }}'
+  database: '{{ grommunio_db_name }}'

@@ -1,0 +1,62 @@
+---
+# roles/backup/tasks/main.yml
+# All tasks gated on backup_enabled; when false this role is a complete no-op.
+#
+# WHAT THIS ROLE DOES:
+#   1. Creates the backup directory (root-only, 0700).
+#   2. Templates /usr/local/sbin/grommunio-backup.sh (mysqldump via /root/.my.cnf +
+#      tar of gromox mailbox tree + config dirs + retention pruning).
+#   3. Installs grommunio-backup.service (oneshot) + grommunio-backup.timer (daily).
+#   4. Enables and starts the timer so backup runs automatically each day.
+#
+# DB auth: /root/.my.cnf is written by the mariadb role (Phase 1).
+#   No plaintext password appears on the command line.
+
+- name: Ensure backup directory exists (root-only, 0700)
+  ansible.builtin.file:
+    path: "{{ backup_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when: backup_enabled | bool
+
+- name: Install grommunio backup script
+  ansible.builtin.template:
+    src: grommunio-backup.sh.j2
+    dest: /usr/local/sbin/grommunio-backup.sh
+    owner: root
+    group: root
+    mode: "0750"
+  notify: Reload systemd daemon
+  when: backup_enabled | bool
+
+- name: Install grommunio-backup systemd service unit
+  ansible.builtin.template:
+    src: grommunio-backup.service.j2
+    dest: /etc/systemd/system/grommunio-backup.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon
+  when: backup_enabled | bool
+
+- name: Install grommunio-backup systemd timer unit
+  ansible.builtin.template:
+    src: grommunio-backup.timer.j2
+    dest: /etc/systemd/system/grommunio-backup.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd daemon
+  when: backup_enabled | bool
+
+- name: Flush handlers so systemd reloads before the timer is enabled
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start the grommunio-backup timer
+  ansible.builtin.systemd_service:
+    name: grommunio-backup.timer
+    enabled: true
+    state: started
+  when: backup_enabled | bool

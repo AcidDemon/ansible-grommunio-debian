@@ -1,0 +1,154 @@
+---
+# All tasks gated on grommunio_antispam_enabled; when false this role is a no-op.
+
+# --- Install packages ---
+- name: Install rspamd and ClamAV packages
+  ansible.builtin.apt:
+    name:
+      - rspamd
+      - clamav-daemon
+      - clamav-freshclam
+    state: present
+    update_cache: false
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  when: grommunio_antispam_enabled
+
+# --- Ensure DKIM key directory exists (owned by _rspamd) ---
+- name: Create rspamd DKIM key directory
+  ansible.builtin.file:
+    path: "{{ antispam_dkim_key_dir }}"
+    state: directory
+    owner: _rspamd
+    group: _rspamd
+    mode: "0750"
+  when: grommunio_antispam_enabled
+
+# --- Create public key capture directory ---
+- name: Create DKIM public key capture directory
+  ansible.builtin.file:
+    path: "{{ antispam_dkim_pubkey_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: grommunio_antispam_enabled
+
+# --- Generate DKIM keypair for the primary domain (idempotent via creates:) ---
+# rspamadm dkim_keygen writes the private key to the path given by -k.
+# stdout contains the DNS TXT record; we capture it here.
+- name: Generate DKIM keypair for {{ grommunio_primary_domain }}
+  ansible.builtin.command:
+    cmd: >-
+      rspamadm dkim_keygen
+      -s {{ antispam_dkim_selector }}
+      -d {{ grommunio_primary_domain }}
+      -k {{ antispam_dkim_key_dir }}/{{ grommunio_primary_domain }}.{{ antispam_dkim_selector }}.key
+      --bits 2048
+      -o dns
+    creates: "{{ antispam_dkim_key_dir }}/{{ grommunio_primary_domain }}.{{ antispam_dkim_selector }}.key"
+  register: antispam_dkim_keygen
+  when: grommunio_antispam_enabled
+  notify: Restart rspamd
+
+# --- Write public key TXT record to file (only when key was just generated) ---
+# The public key output is not sensitive; no_log not needed.
+- name: Write DKIM public key TXT record for {{ grommunio_primary_domain }}
+  ansible.builtin.copy:
+    content: "{{ antispam_dkim_keygen.stdout }}"
+    dest: "{{ antispam_dkim_pubkey_dir }}/{{ grommunio_primary_domain }}.{{ antispam_dkim_selector }}.pub"
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - grommunio_antispam_enabled
+    - antispam_dkim_keygen is changed
+    - antispam_dkim_keygen.stdout is defined
+    - antispam_dkim_keygen.stdout | length > 0
+
+# --- Fix private key permissions (rspamd must read it: 0640 _rspamd:_rspamd) ---
+- name: Ensure DKIM private key has correct permissions
+  ansible.builtin.file:
+    path: "{{ antispam_dkim_key_dir }}/{{ grommunio_primary_domain }}.{{ antispam_dkim_selector }}.key"
+    owner: _rspamd
+    group: _rspamd
+    mode: "0640"
+  when: grommunio_antispam_enabled
+
+# --- Deploy rspamd DKIM signing config ---
+- name: Deploy rspamd DKIM signing config
+  ansible.builtin.template:
+    src: dkim_signing.conf.j2
+    dest: /etc/rspamd/local.d/dkim_signing.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: grommunio_antispam_enabled
+  notify: Restart rspamd
+
+# --- Deploy rspamd antivirus (ClamAV) config ---
+- name: Deploy rspamd antivirus (ClamAV) config
+  ansible.builtin.template:
+    src: antivirus.conf.j2
+    dest: /etc/rspamd/local.d/antivirus.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: grommunio_antispam_enabled
+  notify: Restart rspamd
+
+# --- Enable and start freshclam (downloads virus DB; must run before clamav-daemon) ---
+- name: Enable and start clamav-freshclam
+  ansible.builtin.systemd_service:
+    name: clamav-freshclam
+    state: started
+    enabled: true
+  when: grommunio_antispam_enabled
+
+# --- Wait for ClamAV database (freshclam may take time on first run) ---
+# clamav-daemon has ConditionPathExistsGlob=/var/lib/clamav/daily.{c[vl]d,inc}
+# and silently skips if the database is missing. We wait up to 10 min.
+- name: Wait for ClamAV daily virus database file
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      find /var/lib/clamav -maxdepth 1 \
+        \( -name 'daily.cvd' -o -name 'daily.cld' -o -name 'daily.inc' \) \
+        -print -quit 2>/dev/null | head -1
+    executable: /bin/bash
+  register: antispam_clamav_db_check
+  until: antispam_clamav_db_check.stdout | length > 0
+  retries: 60
+  delay: 10
+  changed_when: false
+  when: grommunio_antispam_enabled
+
+# --- Enable and start clamav-daemon ---
+- name: Enable and start clamav-daemon
+  ansible.builtin.systemd_service:
+    name: clamav-daemon
+    state: started
+    enabled: true
+  when: grommunio_antispam_enabled
+
+# --- Enable and start rspamd ---
+- name: Enable and start rspamd
+  ansible.builtin.systemd_service:
+    name: rspamd
+    state: started
+    enabled: true
+  when: grommunio_antispam_enabled
+
+# --- Flush handlers (restart rspamd if config changed) ---
+# flush_handlers runs unconditionally (meta ignores when:); safe because no handlers are queued when the toggle is off.
+- name: Flush handlers
+  ansible.builtin.meta: flush_handlers
+
+# --- Verify rspamd milter socket is listening ---
+- name: Wait for rspamd milter to listen on 127.0.0.1:11332
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: 11332
+    state: started
+    timeout: 30
+  when: grommunio_antispam_enabled

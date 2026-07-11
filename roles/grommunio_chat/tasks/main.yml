@@ -1,0 +1,130 @@
+---
+# All tasks gated on grommunio_chat_enabled; when false this role is a no-op.
+#
+# grommunio-chat (v9) is the Mattermost fork packaged by grommunio for Debian,
+# using MariaDB (already installed by Phase 1). It installs to /usr/share/grommunio-chat/,
+# config at /etc/grommunio-chat/config.json (owned by grochat user, mode 0600),
+# runs as user/group grochat, and listens on 127.0.0.1:8065.
+#
+# This role:
+#   1. Installs grommunio-chat package.
+#   2. Creates the MariaDB database + user for grommunio-chat.
+#   3. Templates /etc/grommunio-chat/config.json with correct MySQL driver + DB DSN.
+#   4. Ensures /var/lib/grommunio-chat/data/ exists (Mattermost file storage).
+#   5. Enables + starts grommunio-chat.service.
+#   6. Templates nginx /chat/ proxy location in grommunio-common/nginx/locations.d/.
+#   7. Templates /etc/grommunio-web/config-chat.php to enable the chat plugin.
+#   8. Validates nginx config + reloads nginx.
+#
+# NOTE on the default config.json: the package ships config.json with DriverName="postgres"
+# but a MySQL-format DSN. This role overwrites it with DriverName="mysql" and the correct DSN.
+#
+# NOTE on DB name: grommunio-chat uses a DB named "grommunio-chat" (with hyphen) —
+# the community.mysql.mysql_db module handles this via backtick quoting.
+
+# --- Install package ---
+- name: Install grommunio-chat package
+  ansible.builtin.apt:
+    name: "{{ grommunio_chat_package }}"
+    state: present
+    install_recommends: false
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  when: grommunio_chat_enabled | bool
+
+# --- MariaDB: create database + user ---
+- name: Create grommunio-chat MariaDB database
+  community.mysql.mysql_db:
+    name: "{{ grommunio_chat_db_name }}"
+    state: present
+    login_unix_socket: /run/mysqld/mysqld.sock
+  when: grommunio_chat_enabled | bool
+
+- name: Create grommunio-chat MariaDB user
+  community.mysql.mysql_user:
+    name: "{{ grommunio_chat_db_user }}"
+    password: "{{ grommunio_chat_db_password }}"
+    priv: "{{ grommunio_chat_db_name }}.*:ALL"
+    host: "{{ grommunio_chat_db_host }}"
+    state: present
+    login_unix_socket: /run/mysqld/mysqld.sock
+  no_log: true
+  when: grommunio_chat_enabled | bool
+
+# --- Ensure file storage directory exists ---
+- name: Ensure grommunio-chat data directory exists
+  ansible.builtin.file:
+    path: /var/lib/grommunio-chat/data
+    state: directory
+    owner: grochat
+    group: grochat
+    mode: "0750"
+  when: grommunio_chat_enabled | bool
+
+# --- Patch config.json with our settings ---
+# We patch only SqlSettings, ServiceSettings.SiteURL, and ServiceSettings.ListenAddress
+# rather than replacing the entire file. Mattermost writes runtime state (encryption keys,
+# server IDs, feature flags) back to config.json on startup, so templating the full file
+# causes a perpetual diff. Instead we update only the keys we own and let Mattermost
+# manage the rest.
+- name: Patch /etc/grommunio-chat/config.json (DB + listen settings)
+  ansible.builtin.script:
+    cmd: >-
+      patch-chat-config.py
+      /etc/grommunio-chat/config.json
+      {{ grommunio_chat_db_user | quote }}
+      {{ grommunio_chat_db_host | quote }}
+      {{ grommunio_chat_db_name | quote }}
+      {{ grommunio_chat_site_url | quote }}
+      {{ grommunio_chat_listen_host | quote }}:{{ grommunio_chat_listen_port }}
+  environment:
+    CHAT_DB_PASSWORD: "{{ grommunio_chat_db_password }}"
+  register: chat_config_patch  # noqa: var-naming[no-role-prefix]
+  changed_when: "chat_config_patch.stdout | trim == 'CHANGED'"
+  no_log: true
+  notify: Restart grommunio-chat
+  when: grommunio_chat_enabled | bool
+
+# --- Enable + start service ---
+- name: Ensure grommunio-chat service is enabled and started
+  ansible.builtin.systemd_service:
+    name: grommunio-chat
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: grommunio_chat_enabled | bool
+
+# --- nginx proxy location for /chat/ ---
+- name: Template grommunio-chat nginx proxy location
+  ansible.builtin.template:
+    src: grommunio-chat.conf.j2
+    dest: "{{ grommunio_chat_nginx_location_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx
+  when: grommunio_chat_enabled | bool
+
+# --- Enable grommunio-web chat plugin ---
+- name: Template /etc/grommunio-web/config-chat.php (enable chat plugin)
+  ansible.builtin.template:
+    src: config-chat.php.j2
+    dest: "{{ grommunio_chat_config_php }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: grommunio_chat_enabled | bool
+
+# --- Flush handlers: reload nginx, restart grommunio-chat if config changed ---
+- name: Flush handlers (nginx reload + grommunio-chat restart)
+  ansible.builtin.meta: flush_handlers
+  when: grommunio_chat_enabled | bool
+
+# --- Wait for Mattermost to be ready after (re)start ---
+- name: Wait for grommunio-chat (Mattermost) to accept connections on port 8065
+  ansible.builtin.wait_for:
+    host: "{{ grommunio_chat_listen_host }}"
+    port: "{{ grommunio_chat_listen_port }}"
+    timeout: 120
+    state: started
+  when: grommunio_chat_enabled | bool

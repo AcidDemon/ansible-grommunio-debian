@@ -1,0 +1,48 @@
+---
+# ---------------------------------------------------------------------------
+# Step 1: Read the DKIM public key from the box (antispam role wrote it here)
+# ---------------------------------------------------------------------------
+- name: Slurp DKIM public key TXT record for {{ grommunio_primary_domain }}
+  ansible.builtin.slurp:
+    src: "{{ antispam_dkim_pubkey_dir }}/{{ grommunio_primary_domain }}.{{ antispam_dkim_selector }}.pub"
+  register: mail_dns_dkim_pubkey_slurp
+  when: grommunio_antispam_enabled
+
+# Extract the content between the outer parentheses of the BIND TXT record.
+# The file looks like:
+#   selector._domainkey IN TXT ( "v=DKIM1; ..." \n\t"p=..." \n) ;
+# We capture just the inner quoted lines so the template can embed them cleanly.
+- name: Extract DKIM public key inner content
+  ansible.builtin.set_fact:
+    mail_dns_dkim_pubkey_content: >-
+      {{ (mail_dns_dkim_pubkey_slurp.content | b64decode)
+         | regex_search('\(([^)]+)\)', '\1') | first | trim }}
+  when: grommunio_antispam_enabled
+
+- name: Set empty DKIM content placeholder (antispam disabled)
+  ansible.builtin.set_fact:
+    mail_dns_dkim_pubkey_content: ""
+  when: not grommunio_antispam_enabled
+
+# ---------------------------------------------------------------------------
+# Step 2: Template the DNS records file
+# ---------------------------------------------------------------------------
+- name: Template DNS records file to {{ mail_dns_records_dest }}
+  ansible.builtin.template:
+    src: dns_records.txt.j2
+    dest: "{{ mail_dns_records_dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+# ---------------------------------------------------------------------------
+# Step 3: Display the records for the operator
+# ---------------------------------------------------------------------------
+- name: Read DNS records file for display
+  ansible.builtin.slurp:
+    src: "{{ mail_dns_records_dest }}"
+  register: mail_dns_records_display
+
+- name: DNS records to publish (operator action required)
+  ansible.builtin.debug:
+    msg: "{{ (mail_dns_records_display.content | b64decode).split('\n') }}"

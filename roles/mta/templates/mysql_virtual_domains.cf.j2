@@ -1,0 +1,8 @@
+# Managed by Ansible (mta) — mysql_virtual_domains
+# Returns domainname for active (domain_status=0) domains; Postfix uses this
+# as virtual_mailbox_domains lookup.
+user = {{ grommunio_db_user }}
+password = {{ vault_grommunio_db_password }}
+hosts = 127.0.0.1
+dbname = {{ grommunio_db_name }}
+query = SELECT domainname FROM domains WHERE domainname='%s' AND domain_status=0

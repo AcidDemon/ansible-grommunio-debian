@@ -1,0 +1,7 @@
+# Managed by Ansible (mariadb)
+[mysqld]
+bind-address = {{ mariadb_bind_address }}
+innodb_buffer_pool_size = {{ mariadb_innodb_buffer_pool_mb }}M
+max_connections = 200
+character-set-server = utf8mb4
+collation-server = utf8mb4_general_ci

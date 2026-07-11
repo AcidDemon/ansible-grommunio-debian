@@ -1,0 +1,366 @@
+---
+# All tasks gated on grommunio_office_enabled; when false this role is a no-op.
+#
+# grommunio_office implies grommunio_files: both toggles must be true.
+# Play ordering: grommunio_office runs BEFORE grommunio_files (see provision-grommunio.yml
+# and test-grommunio_office.yml). This ensures /etc/grommunio-office/jwt.secret exists
+# before grommunio_files renders config-files.php. grommunio_files derives
+# grommunio_files_onlyoffice_enable from grommunio_office_enabled, so config-files.php
+# is rendered correctly in ONE pass with no re-render needed.
+#
+# This role:
+#   1. Asserts files toggle is on.
+#   2. Generates JWT secret file on target (creates: guard — stable across runs).
+#   3. Adds the OnlyOffice apt repo + GPG key.
+#   4. Installs prerequisites: rabbitmq-server, nginx-extras, ttf-mscorefonts-installer.
+#   5. Creates the OnlyOffice MariaDB database + user.
+#   6. Preseeds debconf (ds-port, JWT) and installs onlyoffice-documentserver.
+#   7. Writes /etc/onlyoffice/documentserver/local.json (DB + JWT + rabbitmq).
+#   8. Ensures DS nginx listens on {{ grommunio_office_ds_port }} (not :80/:443).
+#   9. Adds nginx proxy location /ds/ → http://127.0.0.1:{{ grommunio_office_ds_port }}/
+#      in /etc/grommunio-common/nginx/locations.d/ (auto-included by grommunio nginx.conf).
+#  10. Starts ds-docservice + ds-converter.
+#  NOTE: This role does NOT write config-files.php — grommunio_files is the single owner.
+#
+# Port-conflict strategy:
+#   The DS postinst reads debconf onlyoffice/ds-port and sets the listen port in
+#   /etc/onlyoffice/documentserver/nginx/ds.conf (sed substitution). We preseed
+#   it to {{ grommunio_office_ds_port }} (default 8082) BEFORE the package is
+#   installed. The DS nginx symlink goes to /etc/nginx/conf.d/ds.conf; the DS
+#   nginx server block listens on 8082 → no conflict with grommunio-web :80/:443.
+#   A location snippet in /etc/grommunio-common/nginx/locations.d/onlyoffice-ds.conf
+#   proxies /ds/ → http://127.0.0.1:8082/ through the grommunio :443 vhost.
+#
+# JWT wiring:
+#   The grommunio-web Files plugin does NOT pass JWT at the API level; it opens
+#   the DS via an iframe to the /ds/ proxy path. JWT is enabled in DS for security
+#   (prevents unauthenticated use of DS). The JWT secret is written to local.json.
+#   No PHP config define for JWT is needed in config-files.php.
+#
+# Database:
+#   DS v9.4.0 no longer runs DB setup in postinst (install_db is dead code in
+#   the 9.4.0 postinst). The DS services connect to the DB on startup and run
+#   schema migrations themselves. We create the DB + user beforehand.
+
+- name: Assert grommunio_files_enabled when grommunio_office_enabled
+  ansible.builtin.assert:
+    that: grommunio_files_enabled | bool
+    fail_msg: >-
+      grommunio_office requires grommunio_files. Set grommunio_files_enabled: true
+      in your inventory/group_vars before enabling grommunio_office_enabled.
+  when: grommunio_office_enabled | bool
+
+# --- Generate or use provided JWT secret (stable across runs) ---
+- name: Ensure /etc/grommunio-office directory exists
+  ansible.builtin.file:
+    path: /etc/grommunio-office
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+  when: grommunio_office_enabled | bool
+
+- name: Generate JWT secret file on target (only if absent)
+  ansible.builtin.shell: >
+    openssl rand -hex 32 > /etc/grommunio-office/jwt.secret &&
+    chmod 600 /etc/grommunio-office/jwt.secret
+  args:
+    creates: /etc/grommunio-office/jwt.secret
+  when:
+    - grommunio_office_enabled | bool
+    - grommunio_office_jwt_secret | length == 0
+
+- name: Slurp JWT secret from target
+  ansible.builtin.slurp:
+    src: /etc/grommunio-office/jwt.secret
+  register: grommunio_office_jwt_slurp
+  no_log: true
+  when:
+    - grommunio_office_enabled | bool
+    - grommunio_office_jwt_secret | length == 0
+
+- name: Resolve JWT secret (vault override or persistent file)
+  ansible.builtin.set_fact:
+    grommunio_office_jwt_secret_resolved: "{{ grommunio_office_jwt_secret
+      if grommunio_office_jwt_secret | length > 0
+      else (grommunio_office_jwt_slurp.content | b64decode | trim) }}"
+  no_log: true  # noqa: var-naming[no-role-prefix]
+  when: grommunio_office_enabled | bool
+
+# --- GPG key + apt repo ---
+- name: Download OnlyOffice GPG key (armored)
+  ansible.builtin.get_url:
+    url: "{{ grommunio_office_repo_gpg_url }}"
+    dest: /tmp/onlyoffice-gpg.asc
+    mode: "0644"
+    force: false
+  when: grommunio_office_enabled | bool
+
+- name: Dearmor OnlyOffice GPG key to keyring
+  ansible.builtin.shell: >
+    gpg --dearmor < /tmp/onlyoffice-gpg.asc > {{ grommunio_office_repo_gpg_dest }}
+  args:
+    creates: "{{ grommunio_office_repo_gpg_dest }}"
+  when: grommunio_office_enabled | bool
+
+- name: Add OnlyOffice apt repository
+  ansible.builtin.apt_repository:
+    repo: >-
+      deb [signed-by={{ grommunio_office_repo_gpg_dest }}]
+      {{ grommunio_office_repo_url }}
+      {{ grommunio_office_repo_suite }}
+      main
+    state: present
+    filename: onlyoffice
+    update_cache: true
+  when: grommunio_office_enabled | bool
+
+# --- Prerequisites ---
+- name: Install RabbitMQ (required by OnlyOffice DS as message broker)
+  ansible.builtin.apt:
+    name: rabbitmq-server
+    state: present
+    install_recommends: false
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  when: grommunio_office_enabled | bool
+
+- name: Ensure rabbitmq-server is enabled and started
+  ansible.builtin.systemd_service:
+    name: rabbitmq-server
+    enabled: true
+    state: started
+  when: grommunio_office_enabled | bool
+
+- name: Install nginx-extras (required by onlyoffice-documentserver)
+  ansible.builtin.apt:
+    name: nginx-extras
+    state: present
+    install_recommends: false
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  when: grommunio_office_enabled | bool
+
+# ttf-mscorefonts-installer needs EULA acceptance
+- name: Preseed Microsoft fonts EULA acceptance
+  ansible.builtin.debconf:
+    name: ttf-mscorefonts-installer
+    question: msttcorefonts/accepted-mscorefonts-eula
+    vtype: boolean
+    value: "true"
+  when: grommunio_office_enabled | bool
+
+- name: Install ttf-mscorefonts-installer
+  ansible.builtin.apt:
+    name: ttf-mscorefonts-installer
+    state: present
+    install_recommends: false
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  when: grommunio_office_enabled | bool
+
+# --- MariaDB: create database + user for OnlyOffice DS ---
+- name: Create OnlyOffice MariaDB database
+  community.mysql.mysql_db:
+    name: "{{ grommunio_office_db_name }}"
+    state: present
+    login_unix_socket: /run/mysqld/mysqld.sock
+  when: grommunio_office_enabled | bool
+
+- name: Create OnlyOffice MariaDB user
+  community.mysql.mysql_user:
+    name: "{{ grommunio_office_db_user }}"
+    password: "{{ grommunio_office_db_password }}"
+    priv: "{{ grommunio_office_db_name }}.*:ALL"
+    host: "{{ grommunio_office_db_host }}"
+    state: present
+    login_unix_socket: /run/mysqld/mysqld.sock
+  no_log: true
+  when: grommunio_office_enabled | bool
+
+# --- Preseed debconf for OnlyOffice DS installer ---
+- name: Preseed onlyoffice/ds-port
+  ansible.builtin.debconf:
+    name: onlyoffice-documentserver
+    question: onlyoffice/ds-port
+    vtype: string
+    value: "{{ grommunio_office_ds_port | string }}"
+  when: grommunio_office_enabled | bool
+
+- name: Preseed onlyoffice/jwt-enabled
+  ansible.builtin.debconf:
+    name: onlyoffice-documentserver
+    question: onlyoffice/jwt-enabled
+    vtype: boolean
+    value: "{{ grommunio_office_jwt_enabled | ternary('true', 'false') }}"
+  when: grommunio_office_enabled | bool
+
+- name: Preseed onlyoffice/jwt-secret
+  ansible.builtin.debconf:
+    name: onlyoffice-documentserver
+    question: onlyoffice/jwt-secret
+    vtype: string
+    value: "{{ grommunio_office_jwt_secret_resolved }}"
+  no_log: true
+  when: grommunio_office_enabled | bool
+
+- name: Preseed onlyoffice/jwt-header
+  ansible.builtin.debconf:
+    name: onlyoffice-documentserver
+    question: onlyoffice/jwt-header
+    vtype: string
+    value: "{{ grommunio_office_jwt_header }}"
+  when: grommunio_office_enabled | bool
+
+- name: Preseed onlyoffice/plugins-enabled
+  ansible.builtin.debconf:
+    name: onlyoffice-documentserver
+    question: onlyoffice/plugins-enabled
+    vtype: boolean
+    value: "true"
+  when: grommunio_office_enabled | bool
+
+- name: Preseed onlyoffice/wopi-enabled
+  ansible.builtin.debconf:
+    name: onlyoffice-documentserver
+    question: onlyoffice/wopi-enabled
+    vtype: boolean
+    value: "false"
+  when: grommunio_office_enabled | bool
+
+# --- Temporary swap: OnlyOffice DS extraction peaks at ~400 MB ---
+# Low-RAM VMs (≤2 GB) may OOM during dpkg-deb extraction without swap.
+# We create a 2 GB swapfile only when the package is not yet installed,
+# and remove it afterwards (so we leave no persistent swap behind).
+# Repair any interrupted dpkg state before attempting install.
+- name: Repair interrupted dpkg state (dpkg --configure -a)
+  ansible.builtin.command: dpkg --configure -a
+  changed_when: false
+  when: grommunio_office_enabled | bool
+
+- name: Check if onlyoffice-documentserver is already installed
+  ansible.builtin.shell: >
+    dpkg-query -W -f='${db:Status-Status}' onlyoffice-documentserver 2>/dev/null
+  register: grommunio_office_ds_installed
+  changed_when: false
+  failed_when: false
+  when: grommunio_office_enabled | bool
+
+- name: Create temporary swapfile for OnlyOffice DS installation (low-RAM VMs)
+  ansible.builtin.shell: >
+    fallocate -l 2G /swapfile-onlyoffice-tmp &&
+    chmod 600 /swapfile-onlyoffice-tmp &&
+    mkswap /swapfile-onlyoffice-tmp &&
+    swapon /swapfile-onlyoffice-tmp
+  args:
+    creates: /swapfile-onlyoffice-tmp
+  when:
+    - grommunio_office_enabled | bool
+    - grommunio_office_ds_installed.stdout | trim != 'installed'
+
+# --- Install OnlyOffice Document Server ---
+# This is a ~700 MB package; install may take 10+ minutes.
+# DS postinst: adds GPG → not needed (we already did it), sets nginx port,
+# creates /etc/onlyoffice/documentserver/{local,runtime}.json if not present,
+# writes JWT to local.json, sets up nginx conf + symlink, generates allfonts.js,
+# starts ds-docservice and ds-converter.
+- name: Install onlyoffice-documentserver (heavy; 700 MB download, 2 GB installed)
+  ansible.builtin.apt:
+    name: onlyoffice-documentserver
+    state: present
+    install_recommends: false
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  when: grommunio_office_enabled | bool
+
+- name: Remove temporary swapfile (if we created it)
+  ansible.builtin.shell: >
+    swapoff /swapfile-onlyoffice-tmp &&
+    rm -f /swapfile-onlyoffice-tmp
+  args:
+    removes: /swapfile-onlyoffice-tmp
+  when: grommunio_office_enabled | bool
+
+# --- Write local.json with DB + JWT + rabbitmq configuration ---
+# The postinst may have created local.json with partial config; we overwrite it
+# with our authoritative config. DS services read local.json at startup.
+# The JSON tool used by postinst uses "if undefined" guards, but since we write
+# the complete file here AFTER install, our values win.
+- name: Write /etc/onlyoffice/documentserver/local.json
+  ansible.builtin.template:
+    src: local.json.j2
+    dest: /etc/onlyoffice/documentserver/local.json
+    owner: ds
+    group: ds
+    mode: "0640"
+  no_log: true
+  notify:
+    - Restart ds-docservice
+    - Restart ds-converter
+  when: grommunio_office_enabled | bool
+
+# --- Ensure DS nginx listens on the correct port ---
+# The postinst should have already applied the ds-port debconf value via sed
+# on /etc/onlyoffice/documentserver/nginx/ds.conf. Verify and correct if needed.
+- name: Ensure DS nginx ds.conf listens on port {{ grommunio_office_ds_port }}
+  ansible.builtin.replace:
+    path: /etc/onlyoffice/documentserver/nginx/ds.conf
+    regexp: 'listen\s+0\.0\.0\.0:[0-9]+'
+    replace: "listen 0.0.0.0:{{ grommunio_office_ds_port }}"
+  notify: Reload nginx
+  when: grommunio_office_enabled | bool
+
+- name: Ensure DS nginx ds.conf IPv6 listens on port {{ grommunio_office_ds_port }}
+  ansible.builtin.replace:
+    path: /etc/onlyoffice/documentserver/nginx/ds.conf
+    regexp: 'listen\s+\[::\]:[0-9]+(\s+default_server)?'
+    replace: "listen [::]:{{ grommunio_office_ds_port }}\\1"
+  notify: Reload nginx
+  when: grommunio_office_enabled | bool
+
+# Ensure DS nginx symlink exists in /etc/nginx/conf.d/
+- name: Ensure /etc/nginx/conf.d/ds.conf symlink exists
+  ansible.builtin.file:
+    src: /etc/onlyoffice/documentserver/nginx/ds.conf
+    dest: /etc/nginx/conf.d/ds.conf
+    state: link
+  notify: Reload nginx
+  when: grommunio_office_enabled | bool
+
+# The postinst removes the default nginx site; re-create it if needed
+# (grommunio does not use /etc/nginx/sites-enabled/default so this is safe)
+
+# --- nginx proxy location in grommunio-common locations.d ---
+- name: Template OnlyOffice DS nginx proxy location for grommunio
+  ansible.builtin.template:
+    src: onlyoffice-ds.conf.j2
+    dest: "{{ grommunio_office_nginx_location_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx
+  when: grommunio_office_enabled | bool
+
+# --- Ensure DS services are enabled and started ---
+- name: Ensure ds-docservice is enabled and started
+  ansible.builtin.systemd_service:
+    name: ds-docservice
+    enabled: true
+    state: started
+  when: grommunio_office_enabled | bool
+
+- name: Ensure ds-converter is enabled and started
+  ansible.builtin.systemd_service:
+    name: ds-converter
+    enabled: true
+    state: started
+  when: grommunio_office_enabled | bool
+
+# --- Flush handlers to reload nginx and restart DS services ---
+- name: Flush handlers (nginx reload + DS service restarts)
+  ansible.builtin.meta: flush_handlers
+  when: grommunio_office_enabled | bool
+
+# config-files.php is owned exclusively by grommunio_files.
+# grommunio_files derives grommunio_files_onlyoffice_enable from grommunio_office_enabled,
+# so no set_fact or include_role re-render is needed here.

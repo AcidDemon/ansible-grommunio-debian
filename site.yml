@@ -1,0 +1,14 @@
+---
+# Optional VM provisioning on Proxmox — imported unconditionally but all tasks
+# inside provision-vm.yml are gated on provision_vm_enabled (default false),
+# making it a complete no-op when the toggle is off.
+# NOTE: ansible.builtin.import_playbook does not evaluate `when`; the guard
+#       lives in the role tasks (when: provision_vm_enabled | bool).
+- name: Provision VM on Proxmox (optional — guarded inside by provision_vm_enabled)
+  ansible.builtin.import_playbook: playbooks/provision-vm.yml
+
+- name: Provision the grommunio all-in-one server
+  ansible.builtin.import_playbook: playbooks/provision-grommunio.yml
+
+- name: Harden the host (base_firewall applied above; hardening adds the security layer)
+  ansible.builtin.import_playbook: acidnetworks.hardening_debian.harden

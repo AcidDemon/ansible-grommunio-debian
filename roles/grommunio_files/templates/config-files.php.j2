@@ -1,0 +1,72 @@
+<?php
+{#
+  config-files.php.j2 — Single owner: roles/grommunio_files
+  The grommunio_office role (Task 4) sets grommunio_files_onlyoffice_enable=true,
+  which is consumed here to flip PLUGIN_FILES_ONLYOFFICE_ENABLE on.
+  All defines from the shipped /etc/grommunio-web/config-files.php are preserved.
+
+  WebDAV backend note:
+  The Files plugin (filesbackendDefault) provides a SabreDAV/WebDAV backend TYPE that users
+  can select when adding a backend account. There is NO config-level system-default backend —
+  accounts are stored per-user in the MAPI settings store (zarafa/v1/plugins/files/accounts).
+  To connect grommunio-dav as a Files backend, each user goes to:
+    grommunio Web → Settings (gear icon) → Files → Add account
+    → Backend: "WebDAV" → URL: https://<fqdn>/dav/  (credentials: their grommunio login)
+  No admin-provisioned system-default backend is possible via config-files.php.
+#}
+
+/**
+ * This enables/disables the WHOLE plugin.
+ */
+define('PLUGIN_FILES_USER_DEFAULT_ENABLE', true);
+
+/*
+ * This enables/disables the Onlyoffice Tab(s) when doubleclicking office-type files.
+ * Default: false
+ * Set to true by the grommunio_office role via grommunio_files_onlyoffice_enable.
+ */
+define('PLUGIN_FILES_ONLYOFFICE_ENABLE', {{ grommunio_files_onlyoffice_enable | default(false) | ternary('true', 'false') }});
+
+/*
+ * This defined the filetypes which will be opened inside an onlyoffice tab.
+ * If a filetype isn't set here, those files will just be downloaded
+ * Available filetypes:
+ * .csv,.doc,.docm,.docxf,.oform,.dotx,.epub,.html,.odp,.ods,.odt,.otp,.ots,.ott,.pdf,.potm,
+ * .potx,.ppsm,.ppsx,.ppt,.pptm,.pptx,.rtf,.txt,.xls,.xlsm,.xlsx,.xltm,.xltx
+ */
+define('PLUGIN_FILES_ONLYOFFICE_FILETYPES', "{{ grommunio_files_onlyoffice_filetypes }}");
+
+/*
+ * Display a confirmation popup to the user before a file gets deleted.
+ */
+define('PLUGIN_FILES_ASK_BEFORE_DELETE', {{ grommunio_files_ask_before_delete | ternary('true', 'false') }});
+
+/*
+ * The directory where to save cache files for phpfastcache.
+ * This is a fallback setting, redis should be always available.
+ */
+define('PLUGIN_FILES_CACHE_DIR', "{{ grommunio_files_cache_dir }}");
+
+/*
+ * Set the verbosity of the plugin.
+ *
+ * Possible values: DEBUG, NORMAL, ERROR, NONE
+ *
+ * This setting is not editable within grommunio Web
+ */
+define('PLUGIN_FILESBROWSER_LOGLEVEL', "{{ grommunio_files_loglevel }}");
+
+/*
+ * Redis host for phpFastCache.
+ */
+define('PLUGIN_FILES_REDIS_HOST', '{{ grommunio_files_redis_host }}');
+
+/*
+ * Redis port for phpFastCache.
+ */
+define('PLUGIN_FILES_REDIS_PORT', '{{ grommunio_files_redis_port }}');
+
+/*
+ * Redis authentication for phpFastCache - leave empty to connect without authentication (default)
+ */
+define('PLUGIN_FILES_REDIS_AUTH', '{{ grommunio_files_redis_auth }}');

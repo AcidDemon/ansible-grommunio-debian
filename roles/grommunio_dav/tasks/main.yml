@@ -1,0 +1,25 @@
+---
+# All tasks gated on grommunio_dav_enabled; when false this role is a no-op.
+
+# The grommunio-dav package installs:
+#   - PHP-FPM pool: /etc/php/8.4/fpm/pool.d/pool-grommunio-dav.conf
+#   - nginx location: /usr/share/grommunio-common/nginx/locations.d/grommunio-dav.conf
+#     (serves /dav/ and rewrites /.well-known/caldav + /.well-known/carddav → /dav)
+#   - nginx upstream: /usr/share/grommunio-common/nginx/upstreams.d/grommunio-dav.conf
+# nginx picks these up via grommunio-common's include globs on reload.
+
+- name: Install grommunio-dav (CalDAV/CardDAV/WebDAV)
+  ansible.builtin.apt:
+    name: "{{ grommunio_dav_package }}"
+    state: present
+    update_cache: false
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  when: grommunio_dav_enabled
+  notify:
+    - Reload php-fpm
+    - Reload nginx
+
+- name: Flush handlers so php-fpm and nginx are reloaded before post-tests
+  ansible.builtin.meta: flush_handlers
+  when: grommunio_dav_enabled

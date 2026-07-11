@@ -1,0 +1,87 @@
+# Managed by Ansible (grommunio_meet role) — do not edit manually.
+# Serves Jitsi Meet web UI under /meet/ and proxies XMPP backends.
+#
+# Jitsi's own nginx vhost is disabled (to avoid :443 conflict with grommunio
+# nginx).  grommunio nginx serves jitsi-meet assets directly via alias + SSI,
+# and proxies BOSH/WebSocket to prosody on :5280.
+#
+# SSI note: Jitsi's index.html uses <!--#include virtual="/config.js" --> with
+# an absolute path, so /config.js and /interface_config.js are defined here
+# in this server context so the SSI subrequests resolve correctly.
+
+# --- Jitsi config.js (served at root /config.js for SSI absolute include) ---
+location = /config.js {
+    alias /etc/jitsi/meet/{{ grommunio_fqdn }}-config.js;
+}
+
+location = /interface_config.js {
+    alias /usr/share/jitsi-meet/interface_config.js;
+}
+
+location = /external_api.js {
+    alias /usr/share/jitsi-meet/libs/external_api.min.js;
+}
+
+# --- Jitsi Meet web UI served under /meet/ ---
+location /meet/ {
+    alias /usr/share/jitsi-meet/;
+    index index.html;
+
+    # SSI is required by Jitsi's index.html (<!--#include virtual="head.html" --> etc.)
+    ssi on;
+    ssi_types application/x-javascript application/javascript;
+
+    gzip on;
+    gzip_types text/plain text/css application/javascript application/json image/x-icon application/octet-stream application/wasm;
+    gzip_vary on;
+    gzip_min_length 512;
+
+    add_header Access-Control-Allow-Origin '*';
+
+    # Cache versioned assets
+    if ($arg_v) {
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+    }
+
+    # Serve exact file; unknown paths (room names) fall back to index
+    try_files $uri $uri/ @meet_room;
+}
+
+# Room name fallback — unmatched paths under /meet/ are Jitsi room names
+location @meet_room {
+    rewrite ^/meet/(.*)$ /meet/ last;
+}
+
+# --- BOSH (prosody HTTP binding) ---
+location = /http-bind {
+    proxy_pass http://127.0.0.1:{{ grommunio_meet_prosody_port }}/http-bind;
+    proxy_http_version 1.1;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header Host $http_host;
+    proxy_set_header Connection "";
+    proxy_read_timeout 300;
+}
+
+# --- XMPP WebSocket (prosody) ---
+location = /xmpp-websocket {
+    proxy_pass http://127.0.0.1:{{ grommunio_meet_prosody_port }}/xmpp-websocket;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $proxy_connection;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_read_timeout 300;
+    tcp_nodelay on;
+}
+
+# --- Colibri WebSocket (jitsi-videobridge2, when websockets enabled in JVB) ---
+location /colibri-ws/ {
+    proxy_pass http://127.0.0.1:{{ grommunio_meet_jvb_port }}/colibri-ws/;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $proxy_connection;
+    proxy_set_header Host $http_host;
+    proxy_read_timeout 300;
+    tcp_nodelay on;
+}

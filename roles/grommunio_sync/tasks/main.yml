@@ -1,0 +1,24 @@
+---
+# All tasks gated on grommunio_sync_enabled; when false this role is a no-op.
+
+# The grommunio-sync package installs:
+#   - PHP-FPM pool: /etc/php/8.4/fpm/pool.d/pool-grommunio-sync.conf
+#   - nginx location: /usr/share/grommunio-common/nginx/locations.d/grommunio-sync.conf
+#   - nginx upstream: /usr/share/grommunio-common/nginx/upstreams.d/grommunio-sync.conf
+# nginx picks these up via grommunio-common's include globs on reload.
+
+- name: Install grommunio-sync (EAS/ActiveSync)
+  ansible.builtin.apt:
+    name: "{{ grommunio_sync_package }}"
+    state: present
+    update_cache: false
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  when: grommunio_sync_enabled
+  notify:
+    - Reload php-fpm
+    - Reload nginx
+
+- name: Flush handlers so php-fpm and nginx are reloaded before post-tests
+  ansible.builtin.meta: flush_handlers
+  when: grommunio_sync_enabled

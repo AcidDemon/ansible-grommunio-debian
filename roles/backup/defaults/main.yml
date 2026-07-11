@@ -1,0 +1,15 @@
+---
+# roles/backup/defaults/main.yml
+# Backup role for grommunio — gated behind backup_enabled (default false).
+# Dumps MariaDB grommunio DB + gromox mailbox tree + key config dirs via
+# a systemd oneshot service + daily timer.
+#
+# noqa: var-naming[no-role-prefix] — these vars are cross-role by design
+# (backup_enabled lives in group_vars alongside ldap_sync_enabled etc.).
+backup_dir: /var/backups/grommunio        # noqa: var-naming[no-role-prefix]
+backup_retention_days: 7                  # noqa: var-naming[no-role-prefix]
+backup_oncalendar: "*-*-* 02:00:00"      # noqa: var-naming[no-role-prefix]
+backup_db_name: "{{ grommunio_db_name }}" # noqa: var-naming[no-role-prefix]
+# Extra DBs/paths added only if present on the host (skip-not-fail semantics).
+backup_extra_databases: [grommunio-chat]      # noqa: var-naming[no-role-prefix]
+backup_extra_paths: [/var/lib/grommunio-chat] # noqa: var-naming[no-role-prefix]

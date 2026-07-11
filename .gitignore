@@ -1,0 +1,14 @@
+.vagrant/
+*.retry
+__pycache__/
+
+# SSH private keys — never commit (keep only public keys)
+files/ssh/*
+!files/ssh/*.pub
+
+# Claude / superpowers tooling — never commit
+.claude/
+CLAUDE.md
+AGENTS.md
+.superpowers/
+docs/superpowers/

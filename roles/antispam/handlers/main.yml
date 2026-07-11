@@ -1,0 +1,10 @@
+---
+- name: Restart rspamd
+  ansible.builtin.systemd_service:
+    name: rspamd
+    state: restarted
+
+- name: Restart clamav-daemon
+  ansible.builtin.systemd_service:
+    name: clamav-daemon
+    state: restarted

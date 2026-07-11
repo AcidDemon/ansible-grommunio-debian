@@ -1,0 +1,17 @@
+# Managed by Ansible (grommunio_core)
+# gromox-http listens on TLS 10443; nginx upstream expects https://localhost:10443
+# Disable plain-HTTP listener to avoid port-80 conflict with nginx.
+http_listen =
+http_listen_tls = [::]:10443
+http_support_tls = true
+http_certificate_path = {{ tls_cert_path }}
+http_private_key_path = {{ tls_key_path }}
+
+# --- Mail transport (set by mta role via mta_gromox_inbound_port default) ---
+# lda_listen: move gromox-delivery-queue off :25 so Postfix can own it.
+# Postfix relays local-domain mail to this address via virtual_transport.
+lda_listen = 127.0.0.1:{{ mta_gromox_inbound_port | default(24) }}
+# lda_listen_tls: disable SMTPS on delivery-queue (Postfix handles TLS termination).
+lda_listen_tls =
+# outgoing_smtp_url: gromox relays outbound mail through local Postfix on :25.
+outgoing_smtp_url = smtp://127.0.0.1:25/

@@ -1,0 +1,12 @@
+---
+grommunio_require_real_secrets: true # noqa: var-naming[no-role-prefix]
+grommunio_core_services: # noqa: var-naming[no-role-prefix]
+  - gromox-http
+  - gromox-zcore
+  - gromox-midb
+  - gromox-event
+  - gromox-delivery
+  - gromox-delivery-queue
+  - gromox-timer
+grommunio_admin_services: # noqa: var-naming[no-role-prefix]
+  - grommunio-admin-api.service

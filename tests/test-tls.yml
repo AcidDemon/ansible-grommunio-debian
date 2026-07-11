@@ -1,0 +1,27 @@
+---
+- name: Test tls in isolation
+  hosts: grommunio_servers
+  become: true
+  roles:
+    - grommunio_packages
+    - tls
+  post_tasks:
+    - name: Assert the cert and key exist
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      register: certfiles
+      failed_when: not certfiles.stat.exists
+      loop:
+        - "{{ tls_cert_path }}"
+        - "{{ tls_key_path }}"
+    - name: Assert the two nginx ssl includes exist
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      register: sslinc
+      failed_when: not sslinc.stat.exists
+      loop:
+        - /etc/grommunio-common/nginx/ssl_certificate.conf
+        - /etc/grommunio-admin-common/nginx-ssl.conf
+    - name: Validate the full nginx config parses
+      ansible.builtin.command: nginx -t
+      changed_when: false

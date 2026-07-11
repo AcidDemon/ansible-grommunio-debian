@@ -1,0 +1,21 @@
+---
+# Toggle: when false this entire role is a no-op (gated by grommunio_antispam_enabled)
+
+# DKIM selector used for signing. Change per-domain if needed.
+antispam_dkim_selector: grommunio  # noqa: var-naming[no-role-prefix]
+
+# Directory where rspamd DKIM private keys are stored (rspamd default)
+antispam_dkim_key_dir: /var/lib/rspamd/dkim
+
+# Public key output file (read by mail_dns role in Task 3)
+antispam_dkim_pubkey_dir: /etc/rspamd/dkim
+
+# rspamd proxy-worker milter port is 11332 (rspamd default); must match mta role's smtpd_milters in main.cf
+
+# ClamAV integration — socket path and action for rspamd antivirus module
+# Socket path matches Debian clamav-daemon default (/var/run/clamav/clamd.ctl).
+antispam_clamav_socket: /var/run/clamav/clamd.ctl
+antispam_clamav_action: reject
+
+# NOTE: DKIM key generation is scoped to grommunio_primary_domain only.
+# Secondary domains would need a per-domain loop — this is future work.

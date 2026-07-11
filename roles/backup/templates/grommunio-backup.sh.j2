@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+# grommunio backup script — run as root via the systemd oneshot unit.
+# Dumps MariaDB DBs + gromox mailbox tree + key config dirs
+# to {{ backup_dir }}/YYYYMMDDTHHMMSSz/ with retention pruning.
+#
+# DB authentication: uses /root/.my.cnf (written by the mariadb role) so no
+# password ever appears on the command line or in process listings.
+#
+# Extra DBs/paths ({{ backup_extra_databases | join(', ') }},
+#   {{ backup_extra_paths | join(', ') }}) are skipped if not present on
+# the host — install of grommunio-chat is optional.
+set -euo pipefail
+
+BACKUP_DIR="{{ backup_dir }}"
+RETENTION_DAYS="{{ backup_retention_days }}"
+DB_NAME="{{ backup_db_name }}"
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+DEST="${BACKUP_DIR}/${STAMP}"
+
+mkdir -p "${DEST}"
+
+# ── helper: dump a single DB if it exists ────────────────────────────────────
+dump_db_if_exists() {
+  local db="$1"
+  local present
+  present="$(mysql --defaults-file=/root/.my.cnf -N -e \
+    "SHOW DATABASES LIKE '${db}'" 2>/dev/null || true)"
+  if [ "${present}" = "${db}" ]; then
+    echo "[backup] Dumping DB: ${db}"
+    mysqldump \
+        --defaults-file=/root/.my.cnf \
+        --single-transaction \
+        --routines \
+        --triggers \
+        --events \
+        "${db}" \
+      | gzip -9 > "${DEST}/${db}.sql.gz"
+    echo "[backup] DB dump: ${DEST}/${db}.sql.gz ($(du -sh "${DEST}/${db}.sql.gz" | cut -f1))"
+  else
+    echo "[backup] DB '${db}' not found — skipping"
+  fi
+}
+
+# ── 1. Main DB dump ───────────────────────────────────────────────────────────
+dump_db_if_exists "${DB_NAME}"
+
+# ── 2. Extra DBs (skip if absent) ────────────────────────────────────────────
+{% for extra_db in backup_extra_databases %}
+dump_db_if_exists "{{ extra_db }}"
+{% endfor %}
+
+# ── 3. gromox mailbox tree + key config dirs + extra paths ───────────────────
+echo "[backup] Archiving mailbox tree, config dirs, and extra paths"
+TAR_PATHS=()
+for p in \
+    /var/lib/gromox \
+    /etc/gromox \
+    /etc/grommunio-admin-api \
+    /etc/grommunio-web \
+{% for extra_path in backup_extra_paths %}
+    "{{ extra_path }}" \
+{% endfor %}
+; do
+  [ -e "${p}" ] && TAR_PATHS+=("${p}") || echo "[backup] Path '${p}' not found — skipping"
+done
+
+tar -czf "${DEST}/gromox-data.tar.gz" \
+    --ignore-failed-read \
+    "${TAR_PATHS[@]}" \
+    2>/dev/null || true
+echo "[backup] Data archive: ${DEST}/gromox-data.tar.gz ($(du -sh "${DEST}/gromox-data.tar.gz" | cut -f1))"
+
+# ── 4. Retention pruning (delete dirs older than RETENTION_DAYS days) ─────────
+echo "[backup] Pruning backups older than ${RETENTION_DAYS} days"
+find "${BACKUP_DIR}" -mindepth 1 -maxdepth 1 -type d -mtime "+${RETENTION_DAYS}" -print0 \
+  | xargs -r -0 rm -rf
+echo "[backup] Done — ${DEST}"

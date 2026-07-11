@@ -1,0 +1,77 @@
+---
+# Step 1 (RED): tests run before role exists → expected to FAIL.
+# Step 5 (GREEN): after role implementation → must PASS.
+#
+# When ldap_sync_enabled is false (default) this entire play is a no-op.
+#
+# WHAT IS VERIFIED:
+#   1. /etc/gromox/ldap_adaptor.cfg exists with correct permissions.
+#   2. The config contains the configured ldap_uri (ldap_host).
+#   3. The config contains ldap_search_base (ldap_basedn).
+#   4. 'grommunio-admin ldap show' reflects the config (host + baseDn keys present).
+#   5. grommunio-web :443 still responds (existing services unbroken).
+#
+# WHAT IS NOT VERIFIED (and WHY):
+#   'grommunio-admin ldap downsync' (user import) requires a REACHABLE LDAP/AD
+#   server.  There is no directory reachable from the test box.  The downsync is
+#   gated by ldap_sync_downsync (default false).  Set ldap_sync_downsync=true only
+#   when ansible-samba-ad (or another directory) is reachable.
+
+- name: Test ldap_sync role (LDAP config templated + grommunio-admin reflects it)
+  hosts: grommunio_servers
+  become: true
+  roles:
+    - ldap_sync
+  post_tasks:
+    - name: Config file /etc/gromox/ldap_adaptor.cfg exists
+      ansible.builtin.stat:
+        path: /etc/gromox/ldap_adaptor.cfg
+      register: ldap_cfg  # noqa: var-naming[no-role-prefix]
+      failed_when: not ldap_cfg.stat.exists
+      when: ldap_sync_enabled | bool
+
+    - name: Config contains configured ldap_host (ldap_uri)
+      ansible.builtin.command:
+        cmd: grep -F "ldap_host = {{ ldap_uri }}" /etc/gromox/ldap_adaptor.cfg
+      register: ldap_host_check  # noqa: var-naming[no-role-prefix]
+      changed_when: false
+      failed_when: ldap_host_check.rc != 0
+      when: ldap_sync_enabled | bool
+
+    - name: Config contains configured ldap_search_base (ldap_basedn)
+      ansible.builtin.command:
+        cmd: grep -F "ldap_search_base = {{ ldap_basedn }}" /etc/gromox/ldap_adaptor.cfg
+      register: ldap_base_check  # noqa: var-naming[no-role-prefix]
+      changed_when: false
+      failed_when: ldap_base_check.rc != 0
+      when: ldap_sync_enabled | bool
+
+    - name: Run grommunio-admin ldap show and capture output
+      ansible.builtin.command:
+        cmd: /usr/sbin/grommunio-admin ldap show
+      register: ldap_show_result  # noqa: var-naming[no-role-prefix]
+      changed_when: false
+      failed_when: ldap_show_result.rc != 0
+      when: ldap_sync_enabled | bool
+
+    - name: Ldap show output contains configured ldap_uri
+      ansible.builtin.assert:
+        that:
+          - ldap_uri in ldap_show_result.stdout
+        fail_msg: "'grommunio-admin ldap show' did not contain the configured ldap_uri"
+      when: ldap_sync_enabled | bool
+
+    - name: Ldap show output contains configured ldap_basedn
+      ansible.builtin.assert:
+        that:
+          - ldap_basedn in ldap_show_result.stdout
+        fail_msg: "'grommunio-admin ldap show' did not contain the configured ldap_basedn"
+      when: ldap_sync_enabled | bool
+
+    - name: Grommunio-web port 443 still responds (ldap config did not break web)
+      ansible.builtin.uri:
+        url: "https://127.0.0.1/"
+        validate_certs: false
+        status_code: [200, 301, 302, 401, 403]
+        timeout: 10
+      when: ldap_sync_enabled | bool

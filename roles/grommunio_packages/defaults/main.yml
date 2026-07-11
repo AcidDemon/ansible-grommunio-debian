@@ -1,0 +1,11 @@
+---
+grommunio_core_packages: # noqa: var-naming[no-role-prefix]
+  - grommunio-common
+  - gromox
+  - grommunio-admin-api
+  - grommunio-admin-web
+  - grommunio-web
+grommunio_nginx_modules: # noqa: var-naming[no-role-prefix]
+  - mod-vhost-traffic-status
+  - mod-http-brotli-filter
+  - mod-http-brotli-static

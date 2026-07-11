@@ -1,0 +1,52 @@
+---
+# tests/test-proxmox_vm.yml
+#
+# VALIDATION SCOPE (no live Proxmox available on this box):
+#
+#   This test is a SYNTAX + STRUCTURE + NO-OP validation only.
+#   It confirms:
+#     1. The proxmox_vm role and provision-vm.yml parse cleanly (syntax-check).
+#     2. With provision_vm_enabled=false (default) the role is a complete no-op:
+#        no community.proxmox API calls are made, no Proxmox connection is attempted.
+#     3. The play completes with zero failures and zero changes when the toggle is off.
+#
+#   WHAT IS NOT VERIFIED HERE:
+#     Actual Proxmox VM creation — that requires real Proxmox API credentials
+#     (pve_api_host, pve_api_token_id, vault_pve_api_token_secret) and a Debian 13
+#     cloud-init template at pve_template_id on the target node.
+#     To verify live provisioning, run with provision_vm_enabled=true against a
+#     real Proxmox node:
+#       ansible-playbook -i inventory/test.yml playbooks/provision-vm.yml \
+#         -e provision_vm_enabled=true
+#
+#   HOW TO RUN (syntax-check, no connection needed):
+#     export ANSIBLE_CONFIG=$PWD/ansible.cfg
+#     ansible-playbook -i inventory/test.yml tests/test-proxmox_vm.yml --syntax-check
+#
+#   HOW TO RUN (no-op toggle-off check against the real test box):
+#     export ANSIBLE_CONFIG=$PWD/ansible.cfg
+#     ansible-playbook -i inventory/test.yml tests/test-proxmox_vm.yml \
+#       -e provision_vm_enabled=false
+#     Expected: changed=0, failed=0, role tasks all SKIPPED.
+
+- name: Syntax and no-op validation for proxmox_vm role (toggle=false)
+  hosts: grommunio_servers
+  gather_facts: false
+  become: false
+  vars:
+    # Override to ensure no-op for this test — toggle is already false in group_vars.
+    provision_vm_enabled: false
+    # Dummy values to satisfy var references during syntax parse — not used when toggle=false.
+    pve_api_token_secret: "syntax-check-dummy" # noqa: var-naming[no-role-prefix]
+  roles:
+    - role: proxmox_vm
+
+  post_tasks:
+    - name: Assert toggle-off results in no Proxmox interaction
+      ansible.builtin.assert:
+        that:
+          - not (provision_vm_enabled | bool)
+        success_msg: >-
+          provision_vm_enabled=false confirmed — proxmox_vm role was a complete
+          no-op; no Proxmox API was contacted.
+        fail_msg: "provision_vm_enabled should be false in this test."

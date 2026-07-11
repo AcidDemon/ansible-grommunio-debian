@@ -1,0 +1,54 @@
+---
+# Toggle: when false this entire role is a no-op (gated by ldap_sync_enabled).
+# ldap_sync_enabled is defined in inventory/group_vars/all/main.yml (default: false).
+#
+# LDAP SYNC ROLE — WHAT IT DOES:
+#   Templates /etc/gromox/ldap_adaptor.cfg (shared by gromox and grommunio-admin-api).
+#   Runs 'grommunio-admin ldap reload' to pick up the new config.
+#   Optionally runs 'grommunio-admin ldap downsync --complete' when
+#   ldap_sync_downsync is true (default: false — requires a REACHABLE directory).
+#
+# WHAT IT DOES NOT DO:
+#   A real directory sync (downsync) requires a reachable LDAP/AD server.
+#   Gate ldap_sync_downsync=true only when ansible-samba-ad (or another LDAP
+#   server) is reachable.  Without a reachable directory, reload returns an
+#   error (missing required config value) — this is expected and documented.
+#
+# RELOAD BEHAVIOUR:
+#   'grommunio-admin ldap reload' will FAIL when the config is present but the
+#   LDAP server is unreachable (ldap_search_base is set but no server answers).
+#   The task uses failed_when: false and registers the result so the play
+#   continues; the output is displayed for diagnosis.
+
+# --- Config file path ---
+ldap_sync_config_path: "/etc/gromox/ldap_adaptor.cfg"  # noqa: var-naming[no-role-prefix]
+
+# --- LDAP connection ---
+ldap_uri: "ldap://192.168.0.1"  # noqa: var-naming[no-role-prefix]
+ldap_basedn: "DC=example,DC=com"  # noqa: var-naming[no-role-prefix]
+ldap_binddn: "CN=svc-grommunio,CN=Users,DC=example,DC=com"  # noqa: var-naming[no-role-prefix]
+ldap_start_tls: false  # noqa: var-naming[no-role-prefix]
+
+# --- Object / attribute mappings ---
+# For Active Directory use objectGUID; for OpenLDAP use entryUUID.
+ldap_object_id: "objectGUID"  # noqa: var-naming[no-role-prefix]
+# The attribute that holds the user's primary e-mail address.
+ldap_mail_attr: "mail"  # noqa: var-naming[no-role-prefix]
+# Display name attribute.
+ldap_user_displayname: "displayName"  # noqa: var-naming[no-role-prefix]
+# User filter — (objectClass=user) for AD; (objectClass=posixAccount) for OpenLDAP.
+ldap_user_filter: "(objectClass=user)"  # noqa: var-naming[no-role-prefix]
+# Attributes to search on in the AAPI search function (multi-value: one per line in cfg).
+ldap_user_search_attrs:  # noqa: var-naming[no-role-prefix]
+  - "mail"
+  - "cn"
+# Templates to apply — for AD: common + ActiveDirectory; for OpenLDAP: common + OpenLDAP.
+ldap_user_templates:  # noqa: var-naming[no-role-prefix]
+  - "common"
+  - "ActiveDirectory"
+
+# --- LDAP connection pool (optional tuning) ---
+ldap_data_connections: 4  # noqa: var-naming[no-role-prefix]
+
+# --- Downsync sub-toggle (default off — needs a REACHABLE directory) ---
+ldap_sync_downsync: false  # noqa: var-naming[no-role-prefix]

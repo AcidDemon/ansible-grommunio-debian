@@ -1,0 +1,109 @@
+---
+- name: Assert production secrets are not left at change-me placeholders
+  ansible.builtin.assert:
+    that:
+      - not (vault_mariadb_root_password is search('change-me'))
+      - not (vault_grommunio_db_password is search('change-me'))
+      - not (vault_grommunio_admin_password is search('change-me'))
+    fail_msg: >-
+      One or more vault secrets are still 'change-me-*' placeholders. Set real
+      secrets in inventory/group_vars/all/vault.yml (and ansible-vault encrypt it),
+      or set grommunio_require_real_secrets: false for a throwaway lab host.
+    success_msg: "Vault secrets are not placeholders."
+  when: grommunio_require_real_secrets
+  no_log: true
+
+# gromox.cfg: configure gromox-http to listen on TLS :10443 (nginx upstream port)
+# and suppress the default plain-HTTP :80 listener to avoid conflict with nginx.
+# Also sets lda_listen (delivery-queue inbound port) and outgoing_smtp_url for mta role.
+- name: Template the central gromox config (http port + TLS + mail transport)
+  ansible.builtin.template:
+    src: gromox.cfg.j2
+    dest: /etc/gromox/gromox.cfg
+    owner: root
+    group: gromoxcf
+    mode: "0640"
+  notify:
+    - Restart gromox http
+    - Restart gromox delivery-queue
+
+- name: Template the gromox MySQL adaptor config
+  ansible.builtin.template:
+    src: mysql_adaptor.cfg.j2
+    dest: /etc/gromox/mysql_adaptor.cfg
+    owner: root
+    group: gromoxcf
+    mode: "0640"
+  no_log: true
+  notify: Restart gromox http
+
+- name: Ensure the admin-api conf.d directory exists
+  ansible.builtin.file:
+    path: /etc/grommunio-admin-api/conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Template the admin-api database config
+  ansible.builtin.template:
+    src: admin-api-database.yaml.j2
+    dest: /etc/grommunio-admin-api/conf.d/database.yaml
+    owner: root
+    group: root
+    mode: "0640"
+  no_log: true
+  notify: Restart admin api
+
+# Initialise the gromox/admin-api MySQL schema.
+# gromox-dbop -C reads /etc/gromox/mysql_adaptor.cfg and creates all tables.
+# It exits rc=1 (not idempotent) when tables already exist; treat that as ok.
+- name: Initialise the gromox database schema (gromox-dbop -C)
+  ansible.builtin.command: gromox-dbop -C
+  register: grommunio_core_dbop_result
+  changed_when: "'already exists' not in grommunio_core_dbop_result.stderr"
+  failed_when: grommunio_core_dbop_result.rc != 0 and 'already exists' not in grommunio_core_dbop_result.stderr
+
+- name: Finish any pending dpkg configuration now that TLS includes exist
+  ansible.builtin.command: apt-get -f install -y # noqa: command-instead-of-module
+  # The apt module has no "fix-broken / configure-pending" equivalent for
+  # finishing dpkg configuration of packages that were unpacked pre-TLS.
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  register: grommunio_core_aptfix
+  changed_when: "'0 newly installed' not in grommunio_core_aptfix.stdout"
+
+- name: Enable and start the core gromox services
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop: "{{ grommunio_core_services }}"
+
+- name: Enable and start gromox IMAP (toggle)
+  ansible.builtin.systemd_service:
+    name: gromox-imap
+    state: "{{ 'started' if grommunio_imap_enabled else 'stopped' }}"
+    enabled: "{{ grommunio_imap_enabled }}"
+
+- name: Enable and start gromox POP3 (toggle)
+  ansible.builtin.systemd_service:
+    name: gromox-pop3
+    state: "{{ 'started' if grommunio_pop3_enabled else 'stopped' }}"
+    enabled: "{{ grommunio_pop3_enabled }}"
+
+- name: Enable and start the admin API
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop: "{{ grommunio_admin_services }}"
+
+- name: Enable and start php-fpm and nginx
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop:
+    - php8.4-fpm
+    - nginx

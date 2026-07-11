@@ -1,0 +1,18 @@
+---
+- name: Test redis in isolation
+  hosts: grommunio_servers
+  become: true
+  roles:
+    - os_base
+    - redis
+  post_tasks:
+    - name: Ping redis
+      ansible.builtin.command: redis-cli ping
+      register: ping
+      changed_when: false
+      when: grommunio_redis_enabled
+    - name: Assert redis responds PONG
+      ansible.builtin.assert:
+        that:
+          - ping.stdout == "PONG"
+      when: grommunio_redis_enabled

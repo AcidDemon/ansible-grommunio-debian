@@ -1,0 +1,67 @@
+---
+# Step 1 (RED): tests run before role exists → expected to FAIL.
+# Step 6 (GREEN): after role implementation → must PASS as far as RAM allows.
+#
+# When grommunio_meet_enabled is false this entire play is a no-op (all tasks skipped).
+#
+# Test coverage:
+#   1. grommunio-meet package is installed
+#   2. config-meet.php has 'enable' => true
+#   3. config-meet.php has the grommunio_meet_server_url (base URL)
+#   4. The Jitsi nginx vhost is NOT in sites-enabled (no :443 conflict)
+#   5. Jitsi service status check (prosody; jicofo; jvb2 — may not be up on low RAM)
+#   6. grommunio-web port :443 still works (not broken by meet)
+
+- name: Test grommunio_meet role (Jitsi backend + web plugin)
+  hosts: grommunio_servers
+  become: true
+  roles:
+    - grommunio_meet
+  post_tasks:
+    - name: Package grommunio-meet is installed
+      ansible.builtin.command: >
+        dpkg-query -W -f='${db:Status-Status}\n' grommunio-meet
+      register: meet_pkg  # noqa: var-naming[no-role-prefix]
+      changed_when: false
+      failed_when: "'installed' not in meet_pkg.stdout"
+      when: grommunio_meet_enabled | bool
+
+    - name: Config-meet.php has enable => true
+      ansible.builtin.command:
+        cmd: grep -F "'enable' => true" /etc/grommunio-web/config-meet.php
+      register: meet_enable_flag  # noqa: var-naming[no-role-prefix]
+      changed_when: false
+      failed_when: meet_enable_flag.rc != 0
+      when: grommunio_meet_enabled | bool
+
+    - name: Config-meet.php has the meet server URL
+      ansible.builtin.command:
+        cmd: grep -F "{{ grommunio_meet_server_url }}" /etc/grommunio-web/config-meet.php
+      register: meet_url_flag  # noqa: var-naming[no-role-prefix]
+      changed_when: false
+      failed_when: meet_url_flag.rc != 0
+      when: grommunio_meet_enabled | bool
+
+    - name: Jitsi nginx vhost is NOT enabled in sites-enabled (no :443 conflict)
+      ansible.builtin.stat:
+        path: "/etc/nginx/sites-enabled/{{ grommunio_fqdn }}.conf"
+      register: meet_jitsi_vhost  # noqa: var-naming[no-role-prefix]
+      failed_when: meet_jitsi_vhost.stat.exists
+      when: grommunio_meet_enabled | bool
+
+    - name: Prosody service is enabled (may not be active on constrained RAM)
+      ansible.builtin.systemd_service:
+        name: prosody
+      register: meet_prosody  # noqa: var-naming[no-role-prefix]
+      failed_when: >
+        meet_prosody.status.UnitFileState is not defined or
+        meet_prosody.status.UnitFileState not in ['enabled', 'enabled-runtime', 'static']
+      when: grommunio_meet_enabled | bool
+
+    - name: Grommunio-web port :443 still responds (not broken by meet)
+      ansible.builtin.uri:
+        url: "https://127.0.0.1/"
+        validate_certs: false
+        status_code: [200, 301, 302, 401, 403]
+        timeout: 10
+      when: grommunio_meet_enabled | bool

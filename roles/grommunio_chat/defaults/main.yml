@@ -1,0 +1,34 @@
+---
+# Toggle: when false this entire role is a no-op (gated by grommunio_chat_enabled).
+# grommunio_chat_enabled is defined in inventory/group_vars/all/main.yml (default: false).
+#
+# grommunio-chat (v9) is the Mattermost fork that uses MariaDB.
+# It installs to /usr/share/grommunio-chat/, config at /etc/grommunio-chat/config.json,
+# runs as user/group grochat, listens on 127.0.0.1:8065.
+# A nginx location at /chat/ proxies to port 8065 (with WebSocket support).
+
+# --- Package ---
+grommunio_chat_package: "grommunio-chat"  # noqa: var-naming[no-role-prefix]
+
+# --- Mattermost / grommunio-chat service ---
+grommunio_chat_listen_host: "127.0.0.1"  # noqa: var-naming[no-role-prefix]
+grommunio_chat_listen_port: 8065          # noqa: var-naming[no-role-prefix]
+
+# --- Site URL (used in config.json SiteURL and config-chat.php) ---
+# Override in inventory with your actual FQDN.
+grommunio_chat_site_url: "https://{{ grommunio_fqdn }}/chat"  # noqa: var-naming[no-role-prefix]
+
+# --- Database (MariaDB, already installed by Phase 1) ---
+grommunio_chat_db_name: "grommunio-chat"    # noqa: var-naming[no-role-prefix]
+grommunio_chat_db_user: "grochat"           # noqa: var-naming[no-role-prefix]
+grommunio_chat_db_host: "localhost"         # noqa: var-naming[no-role-prefix]
+# grommunio_chat_db_password: set in vault — no default (undefined-var error gates it)
+
+# --- nginx proxy location ---
+grommunio_chat_nginx_location_file:  # noqa: var-naming[no-role-prefix]
+  "/etc/grommunio-common/nginx/locations.d/grommunio-chat.conf"
+
+# --- grommunio-web plugin config ---
+grommunio_chat_config_php: "/etc/grommunio-web/config-chat.php"  # noqa: var-naming[no-role-prefix]
+grommunio_chat_user_default_enable: true   # noqa: var-naming[no-role-prefix]
+grommunio_chat_autostart: false            # noqa: var-naming[no-role-prefix]

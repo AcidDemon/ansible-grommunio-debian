@@ -1,0 +1,9 @@
+# Managed by Ansible (mta) — mysql_virtual_mailboxes
+# Returns username for active (address_status=0) mailboxes.
+# Used as virtual_mailbox_maps; Postfix confirms the recipient exists before
+# accepting; actual delivery goes via virtual_transport to gromox-delivery-queue.
+user = {{ grommunio_db_user }}
+password = {{ vault_grommunio_db_password }}
+hosts = 127.0.0.1
+dbname = {{ grommunio_db_name }}
+query = SELECT username FROM users WHERE username='%s' AND address_status=0

@@ -1,0 +1,41 @@
+---
+- name: Install the grommunio core packages (tolerate nginx postinst failure pre-TLS)
+  ansible.builtin.apt:
+    name: "{{ grommunio_core_packages }}"
+    state: present
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  register: grommunio_pkg_install # noqa: var-naming[no-role-prefix]
+  vars:
+    grommunio_apt_output: >-
+      {{ (grommunio_pkg_install.stderr | default(''))
+         ~ (grommunio_pkg_install.stdout | default(''))
+         ~ (grommunio_pkg_install.msg | default('')) }}
+  failed_when:
+    grommunio_pkg_install.failed | default(false)
+    and not ('nginx' in grommunio_apt_output and 'dpkg returned an error' in grommunio_apt_output)
+
+- name: Verify every grommunio core package is present (installed or unpacked pre-TLS)
+  ansible.builtin.command: "dpkg-query -W -f='${db:Status-Status}' {{ item }}"
+  register: grommunio_pkg_status # noqa: var-naming[no-role-prefix]
+  changed_when: false
+  failed_when: "grommunio_pkg_status.stdout not in ['installed', 'unpacked']"
+  loop: "{{ grommunio_core_packages }}"
+
+- name: Enable the required nginx modules (match the package's 50- naming to avoid double-load)
+  ansible.builtin.file:
+    src: "/usr/share/nginx/modules-available/{{ item }}.conf"
+    dest: "/etc/nginx/modules-enabled/50-{{ item }}.conf"
+    state: link
+  loop: "{{ grommunio_nginx_modules }}"
+
+- name: Remove legacy un-prefixed module symlinks (superseded by the 50- names)
+  ansible.builtin.file:
+    path: "/etc/nginx/modules-enabled/{{ item }}.conf"
+    state: absent
+  loop: "{{ grommunio_nginx_modules }}"
+
+- name: Remove the stock nginx default site
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent

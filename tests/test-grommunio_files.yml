@@ -1,0 +1,38 @@
+---
+- name: Test grommunio_files role (Files web plugin + WebDAV backend + Redis cache)
+  hosts: grommunio_servers
+  become: true
+  roles:
+    - grommunio_files
+  post_tasks:
+    - name: Files plugin directory is present (bundled in grommunio-web)
+      ansible.builtin.stat:
+        path: /usr/share/grommunio-web/plugins/files
+      register: files_plugin_dir
+      failed_when: not files_plugin_dir.stat.exists
+      when: grommunio_files_enabled
+
+    - name: Config-files.php has PLUGIN_FILES_USER_DEFAULT_ENABLE set to true
+      ansible.builtin.command:
+        cmd: grep -F "PLUGIN_FILES_USER_DEFAULT_ENABLE', true" /etc/grommunio-web/config-files.php
+      register: files_enable_flag
+      changed_when: false
+      failed_when: files_enable_flag.rc != 0
+      when: grommunio_files_enabled
+
+    - name: Files plugin cache directory exists and is owned by groweb
+      ansible.builtin.stat:
+        path: "{{ grommunio_files_cache_dir }}"
+      register: files_cache_dir
+      failed_when: >-
+        not files_cache_dir.stat.exists or
+        files_cache_dir.stat.pw_name != grommunio_files_web_user
+      when: grommunio_files_enabled
+
+    - name: Config-files.php is valid PHP (no syntax errors)
+      ansible.builtin.command:
+        cmd: php -l /etc/grommunio-web/config-files.php
+      register: php_lint
+      changed_when: false
+      failed_when: php_lint.rc != 0
+      when: grommunio_files_enabled

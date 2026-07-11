@@ -1,0 +1,9 @@
+# Managed by Ansible (antispam) — merged INTO rspamd's antivirus{} via local.d
+# (do NOT wrap in 'antivirus { }': local.d is already inside that section).
+clamav {
+  type = "clamav";
+  symbol = "CLAM_VIRUS";
+  servers = "{{ antispam_clamav_socket }}";
+  action = "{{ antispam_clamav_action }}";
+  scan_mime_parts = true;
+}

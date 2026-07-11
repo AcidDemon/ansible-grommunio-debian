@@ -1,0 +1,26 @@
+---
+- name: Provision grommunio (infrastructure base)
+  hosts: grommunio_servers
+  become: true
+  roles:
+    - acidnetworks.base_debian.os_base
+    - grommunio_repo
+    - mariadb
+    - redis
+    - grommunio_packages
+    - tls
+    - grommunio_core
+    - mta
+    - antispam
+    - mail_dns
+    - grommunio_sync
+    - grommunio_dav
+    - grommunio_office
+    - grommunio_files
+    - grommunio_chat
+    - grommunio_meet
+    - grommunio_archive
+    - ldap_sync
+    - backup
+    - grommunio_provision
+    - role: acidnetworks.base_debian.base_firewall   # mgmt 22/8443 + mail/web service ports (was host_firewall)

@@ -1,0 +1,73 @@
+---
+# grommunio_provision: create org, primary domain, and admin mailbox idempotently.
+# Idempotency: query before each create; skip if already present.
+#
+# Org-ID lookup: `grommunio-admin org query --format csv -f "name=<NAME>" ID`
+# emits a CSV header then one line per match (0 lines when absent).
+# tail -n +2 strips the header; tr -d ' ' trims padding.
+# This avoids substring false-matches from plain `org list` stdout scanning.
+
+- name: Look up the organization ID by name
+  ansible.builtin.shell: |
+    set -o pipefail
+    grommunio-admin org query --format csv \
+      -f "name={{ grommunio_org_name }}" ID \
+      | tail -n +2 | tr -d ' '
+  register: grommunio_provision_org_id_lookup
+  changed_when: false
+
+- name: Create the organization (if absent)
+  ansible.builtin.command: "grommunio-admin org create '{{ grommunio_org_name }}'"
+  when: grommunio_provision_org_id_lookup.stdout | length == 0
+  changed_when: true
+
+- name: Re-look up the organization ID after possible creation
+  ansible.builtin.shell: |
+    set -o pipefail
+    grommunio-admin org query --format csv \
+      -f "name={{ grommunio_org_name }}" ID \
+      | tail -n +2 | tr -d ' '
+  register: grommunio_provision_org_id
+  changed_when: false
+
+# grommunio-admin domain list format: "<ID>: <domain> (status)"
+# We grep for "<domain> (active)" to distinguish active from deleted domains.
+# grep -F disables regex, -q suppresses output; rc=1 when absent.
+- name: Check if the primary mail domain is active
+  ansible.builtin.shell: |
+    set -o pipefail
+    grommunio-admin domain list | grep -F "{{ grommunio_primary_domain }} (active)"
+  register: grommunio_provision_domain_check
+  changed_when: false
+  failed_when: false
+
+- name: Create the primary mail domain (associated with the org)
+  ansible.builtin.command: >-
+    grommunio-admin domain create
+    -u {{ grommunio_domain_max_users }}
+    --orgID {{ grommunio_provision_org_id.stdout }}
+    {{ grommunio_primary_domain }}
+  when: grommunio_provision_domain_check.rc != 0
+  changed_when: true
+
+- name: Query existing users in the primary domain
+  ansible.builtin.command: "grommunio-admin user query -f domain={{ grommunio_primary_domain }}"
+  register: grommunio_provision_user_list
+  changed_when: false
+  # Output: "ID  username  status" table, or "(no results)"
+
+- name: Create the admin mailbox (if absent)
+  ansible.builtin.command: >-
+    grommunio-admin user create {{ grommunio_admin_user }}
+  when: grommunio_admin_user not in grommunio_provision_user_list.stdout
+  changed_when: true
+
+# NOTE: --password exposes the secret in /proc/<pid>/cmdline for the duration
+# of the grommunio-admin process.  grommunio-admin passwd has no stdin/env
+# alternative; no_log only suppresses Ansible log output, not /proc exposure.
+- name: Set the admin mailbox password (if user was just created)
+  ansible.builtin.command: >-
+    grommunio-admin passwd --password '{{ vault_grommunio_admin_password }}' {{ grommunio_admin_user }}
+  when: grommunio_admin_user not in grommunio_provision_user_list.stdout
+  changed_when: true
+  no_log: true

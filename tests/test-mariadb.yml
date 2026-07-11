@@ -1,0 +1,20 @@
+---
+- name: Test mariadb in isolation
+  hosts: grommunio_servers
+  become: true
+  roles:
+    - os_base
+    - mariadb
+  post_tasks:
+    - name: Connect as the grommunio DB user and list the database
+      community.mysql.mysql_query:
+        login_user: "{{ grommunio_db_user }}"
+        login_password: "{{ vault_grommunio_db_password }}"
+        login_host: 127.0.0.1
+        query: "SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = '{{ grommunio_db_name }}'"
+      register: dbq
+      no_log: true
+    - name: Assert the grommunio database exists and is reachable by its user
+      ansible.builtin.assert:
+        that:
+          - dbq.rowcount[0] == 1

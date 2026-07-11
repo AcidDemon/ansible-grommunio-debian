@@ -1,0 +1,9 @@
+---
+# NOTE: Authenticated MUA submission (587/465) is not functional yet; see master.cf.j2 KNOWN LIMITATION.
+mta_mode: direct                         # direct | smarthost
+mta_gromox_inbound_port: 24
+postfix_tls_cert: /etc/grommunio-common/ssl/grommunio.crt # noqa: var-naming[no-role-prefix]
+postfix_tls_key: /etc/grommunio-common/ssl/grommunio.key  # noqa: var-naming[no-role-prefix]
+mta_smarthost_host: ""                   # noqa: var-naming[no-role-prefix]
+mta_smarthost_port: 587                  # noqa: var-naming[no-role-prefix]
+mta_smarthost_user: ""                   # noqa: var-naming[no-role-prefix]

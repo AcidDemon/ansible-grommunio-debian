@@ -1,0 +1,57 @@
+---
+# roles/proxmox_vm/defaults/main.yml
+# Toggle: when provision_vm_enabled is false this entire role is a complete no-op.
+# provision_vm_enabled is defined in inventory/group_vars/all/main.yml (default: false).
+#
+# NOTE: This role mirrors ansible-samba-ad/roles/proxmox_vm exactly.
+#       All pve_* vars carry "# noqa: var-naming[no-role-prefix]" because they
+#       are fleet-wide Proxmox connection vars (not prefixed with the role name).
+#
+# WHAT THIS ROLE DOES (when provision_vm_enabled=true):
+#   1. Asserts all required Proxmox API + VM spec vars are present.
+#   2. Reads the deploy SSH public key from files/ssh/grommunio-deploy.pub.
+#   3. Checks whether the target VMID already exists on the Proxmox node.
+#   4. Clones the Debian 13 template to the target VMID (if not already present).
+#   5. Resizes the root disk to pve_disk_gb.
+#   6. Applies hardware + cloud-init config (cores, RAM, network, SSH key, IP).
+#   7. Starts the VM.
+#   8. (provision-vm.yml post_tasks) Waits for SSH to come up on the new VM.
+#
+# WHAT THIS ROLE DOES NOT DO (and must not do):
+#   Configure the grommunio application — that is provision-grommunio.yml's job.
+
+# --- Proxmox API connection (shared; supply via inventory + vault) ---
+pve_api_host: "proxmox.example.com"   # noqa: var-naming[no-role-prefix]
+pve_node: "pve"                        # noqa: var-naming[no-role-prefix]
+pve_api_user: "root@pam"              # noqa: var-naming[no-role-prefix]
+pve_api_token_id: "ansible"            # noqa: var-naming[no-role-prefix]
+pve_validate_certs: false              # noqa: var-naming[no-role-prefix]
+# pve_api_token_secret comes from vault (vault_pve_api_token_secret).
+# It is NOT set here — the assert in tasks/main.yml will catch a missing value.
+
+# --- Clone source + placement ---
+pve_template_id: 9000                  # noqa: var-naming[no-role-prefix]
+pve_storage: "local-lvm"              # noqa: var-naming[no-role-prefix]
+pve_bridge: "vmbr0"                   # noqa: var-naming[no-role-prefix]
+pve_ci_user: "debian"                  # noqa: var-naming[no-role-prefix]
+pve_disk: "scsi0"                      # noqa: var-naming[no-role-prefix]
+
+# --- VM identity (typically set per-host in inventory) ---
+pve_vmid: 200                          # noqa: var-naming[no-role-prefix]
+
+# --- Cloud-init network defaults (per-host override as needed) ---
+pve_ip: "10.0.30.200/24"              # noqa: var-naming[no-role-prefix]
+pve_gateway: "10.0.30.1"             # noqa: var-naming[no-role-prefix]
+pve_nameserver: "10.0.30.1"          # noqa: var-naming[no-role-prefix]
+pve_searchdomain: "example.com"       # noqa: var-naming[no-role-prefix]
+
+# --- Guest hardware defaults (per-host override) ---
+pve_cores: 4                           # noqa: var-naming[no-role-prefix]
+pve_memory: 8192                       # noqa: var-naming[no-role-prefix]
+pve_disk_gb: 40                        # noqa: var-naming[no-role-prefix]
+
+# --- SSH key injected into the clone ---
+pve_sshkey_file: "{{ playbook_dir }}/../files/ssh/grommunio-deploy.pub" # noqa: var-naming[no-role-prefix]
+
+# --- Seconds to wait for SSH on the new VM (used by provision-vm.yml post_tasks) ---
+pve_wait_connection_timeout: 300       # noqa: var-naming[no-role-prefix]

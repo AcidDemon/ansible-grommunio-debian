@@ -1,0 +1,17 @@
+---
+- name: Test grommunio_repo in isolation
+  hosts: grommunio_servers
+  become: true
+  roles:
+    - os_base
+    - grommunio_repo
+  post_tasks:
+    - name: Query apt policy for gromox
+      ansible.builtin.command: apt-cache policy gromox
+      register: policy
+      changed_when: false
+    - name: Assert the grommunio repo provides gromox
+      ansible.builtin.assert:
+        that:
+          - "'download.grommunio.com' in policy.stdout"
+          - policy.stdout is not search('Unable to locate')

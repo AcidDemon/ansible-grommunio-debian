@@ -1,0 +1,8 @@
+<?php
+// Managed by Ansible (grommunio_chat role) — do not edit manually.
+
+define('PLUGIN_CHAT_USER_DEFAULT_ENABLE', {{ grommunio_chat_user_default_enable | ternary('true', 'false') }});
+
+define('PLUGIN_CHAT_URL', '{{ grommunio_chat_site_url }}/');
+
+define('PLUGIN_CHAT_AUTOSTART', {{ grommunio_chat_autostart | ternary('true', 'false') }});

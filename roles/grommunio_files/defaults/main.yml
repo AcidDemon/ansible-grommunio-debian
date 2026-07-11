@@ -1,0 +1,25 @@
+---
+# Toggle: when false this entire role is a no-op (gated by grommunio_files_enabled).
+# grommunio_files_enabled is defined in group_vars/all/main.yml (default: false).
+
+# Redis connection (Phase-1 Redis at localhost:6379)
+grommunio_files_redis_host: "localhost"  # noqa: var-naming[no-role-prefix]
+grommunio_files_redis_port: 6379  # noqa: var-naming[no-role-prefix]
+grommunio_files_redis_auth: ""  # noqa: var-naming[no-role-prefix]
+
+# Cache directory (phpFastCache fallback; must be writable by the groweb user)
+grommunio_files_cache_dir: "/var/lib/grommunio-web/plugin_files"  # noqa: var-naming[no-role-prefix]
+
+# User/group that runs grommunio-web php-fpm (pool-grommunio-web.conf: user=groweb group=groweb)
+grommunio_files_web_user: "groweb"  # noqa: var-naming[no-role-prefix]
+grommunio_files_web_group: "groweb"  # noqa: var-naming[no-role-prefix]
+
+# OnlyOffice integration — derived from grommunio_office_enabled so the FIRST render
+# of config-files.php already has the correct value (no second render needed).
+grommunio_files_onlyoffice_enable: "{{ grommunio_office_enabled | default(false) | bool }}"  # noqa: var-naming
+# noqa: var-naming[no-role-prefix]
+grommunio_files_onlyoffice_filetypes: ".doc,.docx,.docxf,.oform,.odp,.ods,.odt,.ppt,.pptx,.xls,.xlsx"
+
+# Miscellaneous plugin settings
+grommunio_files_ask_before_delete: true  # noqa: var-naming[no-role-prefix]
+grommunio_files_loglevel: "ERROR"  # noqa: var-naming[no-role-prefix]
